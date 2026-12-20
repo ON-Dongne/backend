@@ -1,0 +1,6 @@
+# 개발 PC. DB는 compose.yaml의 db 서비스(docker compose up -d db)를 쓴다.
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/ondongne}
+    username: ${DB_USERNAME:ondongne}
+    password: ${DB_PASSWORD:ondongne}
