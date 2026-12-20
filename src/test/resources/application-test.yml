@@ -1,0 +1,12 @@
+# 자동 테스트. DB 접속값은 PostgresTestBase가 Testcontainers에서 넣는다.
+# 개발 PC의 .env가 읽혀도 실제 키·폴더를 쓰지 않도록 여기서 덮어쓴다.
+ondongne:
+  upload-dir: build/test-uploads
+  seed:
+    # 가상 좌표(서울시청 부근)
+    lat: 37.566000
+    lng: 126.978000
+  cors-origins: ""
+
+openai:
+  api-key: ""

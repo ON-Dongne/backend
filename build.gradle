@@ -38,3 +38,12 @@ dependencies {
 tasks.named('test') {
 	useJUnitPlatform()
 }
+
+// 배포 이미지(Dockerfile)는 실행 가능한 jar 하나만 쓴다
+tasks.named('bootJar') {
+	archiveFileName = 'ondongne.jar'
+}
+
+tasks.named('jar') {
+	enabled = false
+}

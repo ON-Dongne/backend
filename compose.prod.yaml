@@ -1,0 +1,55 @@
+# 배포 서버 한 대 구성 (research 4절): nginx(정적 화면, /api 프록시, TLS) + backend + db
+# 실행: bash deploy/deploy.sh (직접 실행할 때: docker compose -f compose.prod.yaml up -d --build)
+# 값은 같은 폴더의 .env에서 읽는다. backend·db 포트는 밖으로 열지 않는다.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ondongne
+      POSTGRES_USER: ${DB_USERNAME:?DB_USERNAME is required}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+      TZ: Asia/Seoul
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d ondongne"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  backend:
+    build: .
+    env_file: .env
+    environment:
+      # .env 값보다 우선한다: 컨테이너 안의 DB 주소와 업로드 볼륨 경로
+      SPRING_PROFILES_ACTIVE: prod
+      DB_URL: jdbc:postgresql://db:5432/ondongne
+      ONDONGNE_UPLOAD_DIR: /app/uploads
+    volumes:
+      - uploads:/app/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:1.27-alpine
+    environment:
+      # deploy/nginx.conf의 ${ONDONGNE_DOMAIN}을 채운다(공식 이미지의 templates 기능)
+      ONDONGNE_DOMAIN: ${ONDONGNE_DOMAIN:?ONDONGNE_DOMAIN is required}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/templates/default.conf.template:ro
+      - ./deploy/www:/usr/share/nginx/html:ro
+      - ./deploy/certbot:/var/www/certbot:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  db-data:
+  uploads:
