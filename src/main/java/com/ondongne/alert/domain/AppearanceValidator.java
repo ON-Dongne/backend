@@ -8,7 +8,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * 언어 모델이 뽑은 착의를 저장 전에 원문과 대조한다 (FR-009, contracts/appearance-extraction.md "원문 대조 규칙"
- * 1~6번).
+ * 1~6번). 색과 품목은 원문의 같은 구절 안에 함께 있어야 근거로 인정한다.
  *
  * <p>근거가 없는 항목은 {@code null}(미상)로 바꾸고 {@code rejectedFields}에 이름을 남긴다. 처음부터 비어 있던 항목은
  * 미상일 뿐 근거 없는 값이 아니므로 남기지 않는다. 열 길이를 넘는 값도 저장할 수 없으므로 미상으로 본다.
@@ -36,6 +36,9 @@ public class AppearanceValidator {
 
 	private static final Pattern FEATURE_SEPARATOR = Pattern.compile("[,，、/]");
 
+	/** 원문을 구절로 나누는 기준: 쉼표, 마침표, 줄바꿈 (FR-009). */
+	private static final Pattern CLAUSE_SEPARATOR = Pattern.compile("[,，.。\\r\\n]+");
+
 	private final Lexicon lexicon;
 
 	public AppearanceValidator(Lexicon lexicon) {
@@ -44,6 +47,7 @@ public class AppearanceValidator {
 
 	public ValidatedAppearance validate(String rawMessage, ExtractedAppearance extracted) {
 		String raw = Lexicon.normalize(rawMessage);
+		List<String> clauses = clauses(rawMessage);
 		List<String> rejected = new ArrayList<>();
 
 		Integer height = checkHeight(raw, extracted.heightCm(), rejected);
@@ -51,11 +55,11 @@ public class AppearanceValidator {
 		String bodyText = checkBodyType(raw, extracted.bodyType(), rejected);
 		BodyTypeLevel bodyLevel = (bodyText != null) ? this.lexicon.bodyTypeLevel(Lexicon.normalize(bodyText)) : null;
 
-		Clothing top = checkClothing(TOP, raw, extracted.top(), rejected);
-		Clothing bottom = checkClothing(BOTTOM, raw, extracted.bottom(), rejected);
-		Clothing shoes = checkClothing(SHOES, raw, extracted.shoes(), rejected);
+		Clothing top = checkClothing(TOP, raw, clauses, extracted.top(), rejected);
+		Clothing bottom = checkClothing(BOTTOM, raw, clauses, extracted.bottom(), rejected);
+		Clothing shoes = checkClothing(SHOES, raw, clauses, extracted.shoes(), rejected);
 
-		String features = checkFeatures(raw, extracted.features(), rejected);
+		String features = checkFeatures(raw, clauses, extracted.features(), rejected);
 
 		return new ValidatedAppearance(height, bodyText, bodyLevel, top.value(), top.colorKey(), bottom.value(),
 				bottom.colorKey(), shoes.value(), shoes.colorKey(), features, rejected);
@@ -88,14 +92,15 @@ public class AppearanceValidator {
 	}
 
 	/** 규칙 2: 상의·하의·신발. */
-	private Clothing checkClothing(String field, String raw, String value, List<String> rejected) {
+	private Clothing checkClothing(String field, String raw, List<String> clauses, String value,
+			List<String> rejected) {
 		String trimmed = trimToNull(value);
 		if (trimmed == null) {
 			return Clothing.UNKNOWN;
 		}
 		if (trimmed.length() <= CLOTHING_MAX) {
 			List<Lexicon.Term> terms = this.lexicon.findTerms(Lexicon.normalize(trimmed));
-			if (supported(raw, trimmed, terms)) {
+			if (supported(raw, clauses, trimmed, terms)) {
 				return new Clothing(trimmed, colorKey(terms));
 			}
 		}
@@ -104,7 +109,7 @@ public class AppearanceValidator {
 	}
 
 	/** 규칙 5: 쉼표로 나눈 낱말마다 규칙 2를 적용하고, 근거 없는 낱말만 뺀다. */
-	private String checkFeatures(String raw, String features, List<String> rejected) {
+	private String checkFeatures(String raw, List<String> clauses, String features, List<String> rejected) {
 		String trimmed = trimToNull(features);
 		if (trimmed == null) {
 			return null;
@@ -116,7 +121,7 @@ public class AppearanceValidator {
 			if (word == null) {
 				continue;
 			}
-			if (supported(raw, word, this.lexicon.findTerms(Lexicon.normalize(word)))) {
+			if (supported(raw, clauses, word, this.lexicon.findTerms(Lexicon.normalize(word)))) {
 				kept.add(word);
 			}
 			else {
@@ -135,14 +140,26 @@ public class AppearanceValidator {
 	}
 
 	/**
-	 * 사전 낱말을 찾았으면 그 낱말이 각각(같은 묶음 포함) 원문에 있어야 한다. 하나도 없으면 값 전체가 원문에 있어야
-	 * 한다.
+	 * 사전 낱말을 찾았으면 그 낱말이 모두(같은 묶음 포함) 원문의 같은 구절 안에 있어야 한다. 예를 들어 원문
+	 * "검정 반소매, 흰머리"에서 "흰 반소매"는 "흰"과 "반소매"가 다른 구절에 있으므로 근거가 없다. 사전 낱말이 하나도
+	 * 없으면 값 전체가 원문에 있어야 한다.
 	 */
-	private static boolean supported(String raw, String value, List<Lexicon.Term> terms) {
+	private static boolean supported(String raw, List<String> clauses, String value, List<Lexicon.Term> terms) {
 		if (terms.isEmpty()) {
 			return raw.contains(Lexicon.normalize(value));
 		}
-		return terms.stream().allMatch((term) -> term.presentIn(raw));
+		return clauses.stream().anyMatch((clause) -> terms.stream().allMatch((term) -> term.presentIn(clause)));
+	}
+
+	/** 원문을 쉼표·마침표·줄바꿈으로 나누고 각 구절을 정규화한다. 빈 구절은 버린다. */
+	private static List<String> clauses(String rawMessage) {
+		if (rawMessage == null) {
+			return List.of();
+		}
+		return CLAUSE_SEPARATOR.splitAsStream(rawMessage)
+			.map(Lexicon::normalize)
+			.filter((clause) -> !clause.isEmpty())
+			.toList();
 	}
 
 	/** 처음 나온 색 낱말의 색. 없으면 색을 뜻하는 품목(청바지)의 색. */

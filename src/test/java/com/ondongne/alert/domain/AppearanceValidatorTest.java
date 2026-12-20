@@ -102,6 +102,41 @@ class AppearanceValidatorTest {
 	}
 
 	@Nested
+	@DisplayName("색과 품목은 원문의 같은 구절 안에 있어야 한다")
+	class SameClause {
+
+		@Test
+		@DisplayName("다른 구절의 색을 빌려 온 상의는 미상이 된다")
+		void colorFromAnotherClauseIsRejected() {
+			ValidatedAppearance result = validator.validate("검정 반소매, 남색 반바지, 흰머리", top("흰 반소매"));
+
+			assertThat(result.top()).isNull();
+			assertThat(result.topColorKey()).isNull();
+			assertThat(result.rejectedFields()).containsExactly("top");
+		}
+
+		@Test
+		@DisplayName("색과 품목이 쉼표로 갈린 상의는 미상이 된다")
+		void colorAndItemSplitByCommaIsRejected() {
+			ValidatedAppearance result = validator.validate("상의는 빨간색, 후드티 차림", top("빨간 후드티"));
+
+			assertThat(result.top()).isNull();
+			assertThat(result.rejectedFields()).containsExactly("top");
+		}
+
+		@Test
+		@DisplayName("같은 구절에 있으면 마침표 뒤 구절이어도 유지한다")
+		void sameClauseAfterPeriodIsKept() {
+			ValidatedAppearance result = validator.validate("170cm. 검정 반소매", top("검정 반소매"));
+
+			assertThat(result.top()).isEqualTo("검정 반소매");
+			assertThat(result.topColorKey()).isEqualTo("black");
+			assertThat(result.rejectedFields()).isEmpty();
+		}
+
+	}
+
+	@Nested
 	@DisplayName("spec US4 시나리오")
 	class Us4Scenarios {
 
