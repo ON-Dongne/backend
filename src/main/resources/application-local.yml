@@ -4,3 +4,11 @@ spring:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/ondongne}
     username: ${DB_USERNAME:ondongne}
     password: ${DB_PASSWORD:ondongne}
+
+# API 문서: http://localhost:8080/swagger-ui.html
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
+  default-produces-media-type: application/json

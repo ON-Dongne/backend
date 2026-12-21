@@ -25,6 +25,13 @@ spring:
       max-file-size: 5MB
       max-request-size: 6MB
 
+# API 문서 화면(Swagger UI). 기본은 끄고 application-local.yml에서만 켠다 (001 research 1-9)
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
 ondongne:
   upload-dir: ${ONDONGNE_UPLOAD_DIR:./uploads}
   seed:
