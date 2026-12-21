@@ -134,6 +134,34 @@ class AppearanceValidatorTest {
 			assertThat(result.rejectedFields()).isEmpty();
 		}
 
+		@Test
+		@DisplayName("한 글자 색만 겹치고 사전에 없는 명사가 같은 구절에 없으면 미상이 된다")
+		void unindexedNounWithSharedSingleCharColorIsRejected() {
+			ExtractedAppearance socks = new ExtractedAppearance(null, null, null, null, "흰 양말", null);
+			ExtractedAppearance gloves = new ExtractedAppearance(null, null, null, null, null, "흰 장갑");
+
+			ValidatedAppearance socksResult = validator.validate("검정 반소매, 흰머리", socks);
+			ValidatedAppearance glovesResult = validator.validate("검정 반소매, 흰머리", gloves);
+
+			assertThat(socksResult.shoes()).isNull();
+			assertThat(socksResult.shoesColorKey()).isNull();
+			assertThat(socksResult.rejectedFields()).containsExactly("shoes");
+			assertThat(glovesResult.features()).isNull();
+			assertThat(glovesResult.rejectedFields()).containsExactly("features");
+		}
+
+		@Test
+		@DisplayName("사전에 없는 명사도 색과 같은 구절에 있으면 유지한다")
+		void unindexedNounInSameClauseIsKept() {
+			ExtractedAppearance socks = new ExtractedAppearance(null, null, null, null, "흰 양말", null);
+
+			ValidatedAppearance result = validator.validate("검정 반소매, 흰색 양말 착용", socks);
+
+			assertThat(result.shoes()).isEqualTo("흰 양말");
+			assertThat(result.shoesColorKey()).isEqualTo("white");
+			assertThat(result.rejectedFields()).isEmpty();
+		}
+
 	}
 
 	@Nested
