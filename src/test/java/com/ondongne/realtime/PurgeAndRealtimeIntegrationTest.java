@@ -47,6 +47,7 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -143,6 +144,11 @@ class PurgeAndRealtimeIntegrationTest extends PostgresTestBase {
 						  ]
 						}
 						"""))
+			.andExpect(status().isOk());
+		this.mockMvc
+			.perform(patch("/api/searches/" + sessionId + "/finish").header("Authorization", "Bearer " + citizen)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{}"))
 			.andExpect(status().isOk());
 
 		// 합성 경로 투입
@@ -277,6 +283,30 @@ class PurgeAndRealtimeIntegrationTest extends PostgresTestBase {
 		assertThat(reportEventRaw).doesNotContain("37.501234");
 		assertThat(reportEventRaw).doesNotContain("photoUrl");
 
+		// 진행 중 단독 수색자가 미성숙/최근 3칸 내 위치만 전송해 변경이 없으면 DENSITY_UPDATED를 발행하지 않는다
+		MvcResult activeStartRes = this.mockMvc
+			.perform(post("/api/alerts/" + this.targetAlertId + "/searches")
+				.header("Authorization", "Bearer " + citizen))
+			.andExpect(status().isCreated())
+			.andReturn();
+		long activeSessionId = this.jsonMapper.readTree(activeStartRes.getResponse().getContentAsString())
+			.get("sessionId")
+			.asLong();
+		OffsetDateTime recentAt = OffsetDateTime.now(TimeConfig.KST).minusSeconds(10);
+		this.mockMvc
+			.perform(post("/api/searches/" + activeSessionId + "/tracks")
+				.header("Authorization", "Bearer " + citizen)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "points": [
+						    { "clientSeq": 1, "lat": 37.500600, "lng": 127.036400, "accuracyM": 10.0, "recordedAt": "%s" }
+						  ]
+						}
+						""".formatted(recentAt)))
+			.andExpect(status().isOk());
+		assertNoEventOfType(publicWs, "DENSITY_UPDATED", 400L);
+
 		// 밀집도 갱신 -> 공개와 관리자 모두 DENSITY_UPDATED 수신
 		this.densityRefreshService.reconcileRealSession(this.targetAlertId, 777L, 777L,
 				List.of(List.of(new AcceptedSegmentPoint(37.5006, 127.0364, OffsetDateTime.now(TimeConfig.KST)))));
@@ -350,6 +380,24 @@ class PurgeAndRealtimeIntegrationTest extends PostgresTestBase {
 			}
 		}
 		throw new AssertionError("did not receive ws event type=" + expectedType);
+	}
+
+	private void assertNoEventOfType(TestWsListener listener, String forbiddenType, long waitMillis) throws Exception {
+		long deadline = System.currentTimeMillis() + waitMillis;
+		while (System.currentTimeMillis() < deadline) {
+			long remaining = deadline - System.currentTimeMillis();
+			if (remaining <= 0L) {
+				break;
+			}
+			String text = listener.messages.poll(remaining, TimeUnit.MILLISECONDS);
+			if (text == null) {
+				break;
+			}
+			JsonNode node = this.jsonMapper.readTree(text);
+			assertThat(node.path("type").asText())
+				.as("unexpected ws event type=" + forbiddenType)
+				.isNotEqualTo(forbiddenType);
+		}
 	}
 
 	private String demoToken(String role, int slot) throws Exception {

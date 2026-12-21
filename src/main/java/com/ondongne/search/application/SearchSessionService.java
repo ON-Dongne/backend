@@ -207,7 +207,7 @@ public class SearchSessionService {
 		IngestOutcome outcome = ingestAndEvaluate(session, rawInputs);
 		DensityRefreshService.RefreshResult refresh = this.densityRefreshService
 			.reconcileRealSession(session.getAlertId(), session.getId(), session.getUserId(),
-					outcome.evaluation().segments());
+					SearchSessionStatus.ACTIVE, outcome.evaluation().segments());
 		if (refresh.skippedDueToInactive()) {
 			throw new LateReleaseDetectedException(session.getAlertId());
 		}
@@ -293,7 +293,8 @@ public class SearchSessionService {
 		}
 		session.complete(nowKst());
 		DensityRefreshService.RefreshResult refresh = this.densityRefreshService
-			.reconcileRealSession(session.getAlertId(), session.getId(), session.getUserId(), eval.segments());
+			.reconcileRealSession(session.getAlertId(), session.getId(), session.getUserId(),
+					SearchSessionStatus.COMPLETED, eval.segments());
 		if (refresh.skippedDueToInactive()) {
 			throw new LateReleaseDetectedException(session.getAlertId());
 		}

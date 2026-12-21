@@ -42,6 +42,16 @@ public class DensityCellVisitRepository {
 	}
 
 	/**
+	 * 특정 세션의 현재 저장된 방문 {@code cell_hash} 집합을 조회한다.
+	 */
+	public Set<String> findCellHashesBySessionKey(long alertId, String sessionKey) {
+		List<String> hashes = this.jdbcTemplate.queryForList(
+				"SELECT cell_hash FROM density_cell_visits WHERE alert_id = ? AND session_key = ?", String.class,
+				alertId, sessionKey);
+		return trimAll(hashes);
+	}
+
+	/**
 	 * 특정 세션의 기존 방문 셀을 모두 삭제하고 삭제된 {@code cell_hash} 집합을 돌려준다.
 	 */
 	public Set<String> deleteBySessionKey(long alertId, String sessionKey) {
