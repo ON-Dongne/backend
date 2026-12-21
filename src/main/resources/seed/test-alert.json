@@ -1,0 +1,26 @@
+{
+  "_comment": "시드 TEST 경보 (research 2-4). 인물은 모두 가상이다. 원문은 스토리보드 v2 1단계, 이름·성별·나이는 frontend mocks/alerts.js 1번 경보를 따른다. 좌표는 설정값 ONDONGNE_SEED_LAT/LNG에서 온다. appearance는 언어 모델이 뽑았다고 가정한 값이며, 저장 전에 원문 대조를 거친다.",
+  "active": {
+    "regionName": "서울특별시 강남구 역삼동",
+    "lastSeenAddr": "역삼공원 정문",
+    "rawMessage": "[실종경보] 역삼공원 정문 인근에서 배회 중 실종된 김○○ 씨(남, 78세)를 찾습니다. 170cm, 마른 체형, 검정 반소매, 남색 반바지, 흰머리. 보신 분은 112로 신고 바랍니다.",
+    "missingMinutesBeforeIssue": 90,
+    "person": { "nameMasked": "김○○", "gender": "M", "age": 78 },
+    "appearance": {
+      "heightCm": 170,
+      "bodyType": "마른 체형",
+      "top": "검정 반소매",
+      "bottom": "남색 반바지",
+      "shoes": null,
+      "features": "흰머리"
+    },
+    "photo": "seed/test-person.png"
+  },
+  "released": {
+    "regionName": "서울특별시 강남구 역삼동",
+    "lastSeenAddr": "역삼역 3번 출구",
+    "rawMessage": "[실종경보] 시험용 경보입니다. 해제되어 실종자 정보는 파기되었습니다.",
+    "issuedHoursAgo": 26,
+    "releasedHoursAgo": 2
+  }
+}

@@ -1,0 +1,15 @@
+# 배포 서버. 값은 모두 .env로 주입하며 기본값을 두지 않는다 (research 4절).
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+
+server:
+  # nginx 뒤에서 원래 요청의 HTTPS·호스트를 인식한다
+  forward-headers-strategy: framework
+
+ondongne:
+  # 배포 환경에서는 개발 기본값으로 떨어지지 않게 다시 정의한다
+  upload-dir: ${ONDONGNE_UPLOAD_DIR}
+  cors-origins: ${ONDONGNE_CORS_ORIGINS:}
