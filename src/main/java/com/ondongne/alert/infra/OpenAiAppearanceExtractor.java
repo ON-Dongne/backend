@@ -76,7 +76,7 @@ public class OpenAiAppearanceExtractor implements AppearanceExtractor {
 	@Override
 	public Optional<ExtractedAppearance> extract(String rawMessage) {
 		if (this.properties.getApiKey().isBlank()) {
-			log.warn("appearance extraction skipped: OPENAI_API_KEY is empty");
+			log.warn("appearance extraction skipped: api key is empty");
 			return Optional.empty();
 		}
 		try {
