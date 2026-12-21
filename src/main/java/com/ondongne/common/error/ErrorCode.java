@@ -10,12 +10,18 @@ public enum ErrorCode {
 
 	INVALID_INPUT(HttpStatus.BAD_REQUEST, "입력값을 확인해 주세요."),
 	UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다."),
+	KAKAO_AUTH_FAILED(HttpStatus.UNAUTHORIZED, "카카오 로그인에 실패했습니다. 다시 시도해 주세요."),
 	FORBIDDEN(HttpStatus.FORBIDDEN, "권한이 없습니다."),
+	DEMO_LOGIN_DISABLED(HttpStatus.FORBIDDEN, "시험용 로그인이 비활성화되어 있습니다."),
 	ALERT_NOT_FOUND(HttpStatus.NOT_FOUND, "종료되었거나 없는 경보입니다."),
+	SESSION_NOT_FOUND(HttpStatus.NOT_FOUND, "수색 세션을 찾을 수 없습니다."),
 	/** 없는 API 경로. 경보의 404와 섞지 않으려고 따로 둔다. */
 	NOT_FOUND(HttpStatus.NOT_FOUND, "요청한 주소를 찾을 수 없습니다."),
 	METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "지원하지 않는 요청 방식입니다."),
 	SEED_ALREADY_ACTIVE(HttpStatus.CONFLICT, "진행 중인 시드 경보가 이미 있습니다."),
+	ALREADY_SEARCHING(HttpStatus.CONFLICT, "이미 다른 경보를 수색 중입니다."),
+	SESSION_ENDED(HttpStatus.CONFLICT, "이미 종료된 수색입니다."),
+	ALERT_RELEASED(HttpStatus.CONFLICT, "종료되었거나 해제된 경보입니다."),
 	PAYLOAD_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "업로드할 수 있는 크기를 넘었습니다."),
 	INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "잠시 후 다시 시도해 주세요.");
 

@@ -4,3 +4,9 @@ spring:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/ondongne}
     username: ${DB_USERNAME:ondongne}
     password: ${DB_PASSWORD:ondongne}
+
+ondongne:
+  auth:
+    # 개발 편의를 위한 기본값. 배포 서버(prod)는 반드시 .env로 32바이트 이상 비밀키를 주입한다.
+    jwt-secret: ${ONDONGNE_AUTH_JWT_SECRET:ondongne-local-dev-jwt-secret-key-min-32-bytes}
+    demo-enabled: ${ONDONGNE_AUTH_DEMO_ENABLED:true}

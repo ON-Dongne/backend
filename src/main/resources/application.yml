@@ -31,6 +31,14 @@ ondongne:
     lat: ${ONDONGNE_SEED_LAT:37.5006}
     lng: ${ONDONGNE_SEED_LNG:127.0364}
   cors-origins: ${ONDONGNE_CORS_ORIGINS:http://localhost:5173}
+  auth:
+    access-token-ttl-seconds: ${ONDONGNE_AUTH_ACCESS_TOKEN_TTL_SECONDS:86400}
+    demo-enabled: ${ONDONGNE_AUTH_DEMO_ENABLED:false}
+    kakao:
+      client-id: ${KAKAO_CLIENT_ID:}
+      client-secret: ${KAKAO_CLIENT_SECRET:}
+      token-uri: ${KAKAO_TOKEN_URI:https://kauth.kakao.com/oauth/token}
+      user-info-uri: ${KAKAO_USER_INFO_URI:https://kapi.kakao.com/v2/user/me}
 
 openai:
   api-key: ${OPENAI_API_KEY:}
