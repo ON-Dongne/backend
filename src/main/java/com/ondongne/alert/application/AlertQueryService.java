@@ -10,6 +10,7 @@ import java.util.Optional;
 import com.ondongne.alert.api.dto.AlertDetailResponse;
 import com.ondongne.alert.api.dto.AlertSummaryResponse;
 import com.ondongne.alert.domain.Alert;
+import com.ondongne.alert.domain.AlertSource;
 import com.ondongne.alert.domain.AlertStatus;
 import com.ondongne.alert.domain.GeoDistance;
 import com.ondongne.alert.domain.MissingPerson;
@@ -45,10 +46,24 @@ public class AlertQueryService {
 	}
 
 	/**
-	 * 경보가 있고 진행 중이면 {@code true}. 없거나 해제된 경보는 구별하지 않고 {@code false}다.
+	 * 경보가 있고 진행 중이면 {@code true}. 없거나 해제, 미검출, 만료된 경보는 {@code false}다.
 	 */
 	public boolean isActive(long alertId) {
 		return this.alertRepository.existsByIdAndStatus(alertId, AlertStatus.ACTIVE);
+	}
+
+	/**
+	 * 경보가 공식 해제({@code RELEASED}) 상태이면 {@code true}. 단순 비활성이나 조회 실패, 미존재는 {@code false}다 (헌법 V).
+	 */
+	public boolean isReleased(long alertId) {
+		return this.alertRepository.existsByIdAndStatus(alertId, AlertStatus.RELEASED);
+	}
+
+	/**
+	 * 진행 중 경보의 출처를 반환한다. 다른 도메인이 {@code alerts} 테이블을 직접 읽지 않고 TEST와 공공 경보를 구분할 때 쓴다.
+	 */
+	public Optional<AlertSource> findActiveSource(long alertId) {
+		return this.alertRepository.findById(alertId).filter(Alert::isActive).map(Alert::getSource);
 	}
 
 	/**

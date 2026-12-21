@@ -2,6 +2,7 @@ package com.ondongne.search.application;
 
 import java.time.Clock;
 import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 import com.ondongne.common.config.TimeConfig;
@@ -11,6 +12,7 @@ import com.ondongne.search.infra.SearchSessionRepository;
 import com.ondongne.search.infra.TrackPointRepository;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -33,7 +35,7 @@ public class SearchPurgeService {
 		this.clock = clock;
 	}
 
-	@Transactional
+	@Transactional(propagation = Propagation.REQUIRES_NEW)
 	public PurgeResult purgeByAlertId(long alertId) {
 		List<SearchSession> sessions = this.searchSessionRepository.findAllByAlertIdOrderByIdAscForUpdate(alertId);
 		if (sessions.isEmpty()) {
@@ -42,7 +44,10 @@ public class SearchPurgeService {
 		List<Long> sessionIds = sessions.stream().map(SearchSession::getId).toList();
 		int deletedPoints = this.trackPointRepository.deleteBySessionIds(sessionIds);
 
-		OffsetDateTime now = OffsetDateTime.now(this.clock).atZoneSameInstant(TimeConfig.KST).toOffsetDateTime();
+		OffsetDateTime now = OffsetDateTime.now(this.clock)
+			.atZoneSameInstant(TimeConfig.KST)
+			.toOffsetDateTime()
+			.truncatedTo(ChronoUnit.MICROS);
 		int closedActive = 0;
 		int purgedSessions = 0;
 		for (SearchSession session : sessions) {

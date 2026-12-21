@@ -1,11 +1,16 @@
 package com.ondongne.search.api;
 
+import java.util.List;
+
 import com.ondongne.auth.api.AuthUser;
 import com.ondongne.common.error.BusinessException;
 import com.ondongne.common.error.ErrorCode;
+import com.ondongne.search.api.dto.FinishSearchRequest;
+import com.ondongne.search.api.dto.FinishSearchResponse;
 import com.ondongne.search.api.dto.SearchSessionResponse;
 import com.ondongne.search.api.dto.TrackBatchRequest;
 import com.ondongne.search.api.dto.TrackBatchResponse;
+import com.ondongne.search.api.dto.TrackPointInput;
 import com.ondongne.search.application.SearchSessionService;
 import com.ondongne.search.application.SearchSessionService.StartResult;
 import jakarta.validation.Valid;
@@ -16,6 +21,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -70,6 +76,15 @@ public class SearchController {
 			@PathVariable @Positive long sessionId, @Valid @RequestBody TrackBatchRequest request) {
 		long userId = requireUserId(authUser);
 		TrackBatchResponse body = this.searchSessionService.appendTracks(userId, sessionId, request.points());
+		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body);
+	}
+
+	@PatchMapping("/searches/{sessionId}/finish")
+	public ResponseEntity<FinishSearchResponse> finish(@AuthenticationPrincipal AuthUser authUser,
+			@PathVariable @Positive long sessionId, @Valid @RequestBody(required = false) FinishSearchRequest request) {
+		long userId = requireUserId(authUser);
+		List<TrackPointInput> points = (request == null) ? List.of() : request.pointsOrEmpty();
+		FinishSearchResponse body = this.searchSessionService.finishSession(userId, sessionId, points);
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body);
 	}
 
