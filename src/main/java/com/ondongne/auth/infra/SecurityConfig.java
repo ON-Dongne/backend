@@ -39,6 +39,9 @@ public class SecurityConfig {
 				.requestMatchers(HttpMethod.GET, "/api/alerts", "/api/alerts/*", "/api/alerts/*/photo",
 						"/api/alerts/*/density", "/api/status/**")
 				.permitAll()
+				// API 문서(Swagger UI). local에서만 켜지고 prod에서는 404다 (001 research 1-9)
+				.requestMatchers(HttpMethod.GET, "/v3/api-docs/**", "/swagger-ui.html", "/swagger-ui/**")
+				.permitAll()
 				.requestMatchers("/api/admin/**")
 				.hasRole("ADMIN")
 				.requestMatchers("/api/**")

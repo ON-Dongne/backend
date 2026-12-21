@@ -5,6 +5,14 @@ spring:
     username: ${DB_USERNAME:ondongne}
     password: ${DB_PASSWORD:ondongne}
 
+# API 문서: http://localhost:8080/swagger-ui.html
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
+  default-produces-media-type: application/json
+
 ondongne:
   auth:
     # 개발 편의를 위한 기본값. 배포 서버(prod)는 반드시 .env로 32바이트 이상 비밀키를 주입한다.
