@@ -12,3 +12,9 @@ springdoc:
   swagger-ui:
     enabled: true
   default-produces-media-type: application/json
+
+ondongne:
+  auth:
+    # 개발 편의를 위한 기본값. 배포 서버(prod)는 반드시 .env로 32바이트 이상 비밀키를 주입한다.
+    jwt-secret: ${ONDONGNE_AUTH_JWT_SECRET:ondongne-local-dev-jwt-secret-key-min-32-bytes}
+    demo-enabled: ${ONDONGNE_AUTH_DEMO_ENABLED:true}

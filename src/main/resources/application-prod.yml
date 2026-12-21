@@ -13,3 +13,6 @@ ondongne:
   # 배포 환경에서는 개발 기본값으로 떨어지지 않게 다시 정의한다
   upload-dir: ${ONDONGNE_UPLOAD_DIR}
   cors-origins: ${ONDONGNE_CORS_ORIGINS:}
+  auth:
+    jwt-secret: ${ONDONGNE_AUTH_JWT_SECRET}
+    demo-enabled: ${ONDONGNE_AUTH_DEMO_ENABLED:false}

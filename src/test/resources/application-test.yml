@@ -7,6 +7,13 @@ ondongne:
     lat: 37.566000
     lng: 126.978000
   cors-origins: ""
+  auth:
+    jwt-secret: ondongne-test-jwt-secret-key-at-least-32-bytes
+    access-token-ttl-seconds: 3600
+    demo-enabled: true
+    kakao:
+      client-id: test-kakao-client-id
+      client-secret: test-kakao-client-secret
 
 openai:
   api-key: ""

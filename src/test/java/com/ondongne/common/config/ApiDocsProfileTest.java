@@ -43,8 +43,9 @@ class ApiDocsProfileTest extends PostgresTestBase {
 	SeedInitializer seedInitializer;
 
 	@DynamicPropertySource
-	static void uploadDir(DynamicPropertyRegistry registry) {
+	static void requiredProperties(DynamicPropertyRegistry registry) {
 		registry.add("ondongne.upload-dir", () -> uploadDir.toString());
+		registry.add("ondongne.auth.jwt-secret", () -> "api-docs-test-jwt-secret-key-at-least-32-bytes");
 	}
 
 	@Nested
