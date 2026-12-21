@@ -1,13 +1,23 @@
-<!-- 제목은 [001 US1] 무엇을 했는지 한 줄. 공통 작업이면 [001 base] -->
+<!--
+제목은 [001 US1] 무엇을 했는지 한 줄. 공통 작업이면 [001 base].
+작성 규칙 (AI · 작성자 공통):
+1. 다른 저장소(artifact) 명세·작업·계약은 단순 경로 텍스트 대신 클릭 가능한 GitLab 전체 URL + 줄 번호(#L시작-끝) 링크로 적는다.
+2. 링크 바로 아래에는 해당 요구사항(FR)·작업(T) 핵심 문장 1~2줄을 `>` 인용구로 발췌해 문서를 따로 열지 않아도 맥락이 바로 보이게 한다.
+3. 이슈(artifact#번호)와 MR(frontend!번호, !번호) 참조에는 백틱(`)을 씌우지 않는다(백틱을 씌우면 GitLab 자동 링크·툴팁이 깨진다).
+-->
 
 ## 관련
 
-- 명세: `artifact/specs/<번호-이름>/spec.md`의 US 번호
-- 작업: `tasks.md`의 T 번호
+- 명세: [spec.md — US번호 · FR-번호 (L시작-끝)](https://lab.ssafy.com/s16/a11/project/finalproject/03_team/artifact/-/blob/master/specs/<번호-이름>/spec.md#L시작-끝)
+  > 관련 요구사항(FR) 핵심 문장 1~2줄 인용
+- 작업 · 계약: [tasks.md — T번호 (L시작-끝)](https://lab.ssafy.com/s16/a11/project/finalproject/03_team/artifact/-/blob/master/specs/<번호-이름>/tasks.md#L시작-끝)
+  > 관련 작업(T) 또는 계약 핵심 내용 1줄 인용
 - 이슈: artifact#번호
 - 같이 보는 MR: frontend!번호 (없으면 지운다)
 
 ## 바꾼 것과 이유
+
+<!-- 주요 변경 파일이나 기존 코드를 가리킬 때도 가능하면 파일 URL#L시작-끝 링크를 함께 적는다 -->
 
 ## 확인 방법
 
