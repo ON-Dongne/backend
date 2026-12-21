@@ -11,15 +11,20 @@ import java.time.OffsetDateTime;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.ondongne.alert.domain.Alert;
+import com.ondongne.alert.domain.AlertStatus;
+import com.ondongne.alert.domain.AppMeta;
 import com.ondongne.alert.domain.Appearance;
 import com.ondongne.alert.domain.AppearanceValidator;
 import com.ondongne.alert.domain.ExtractedAppearance;
 import com.ondongne.alert.domain.Gender;
 import com.ondongne.alert.domain.MissingPerson;
 import com.ondongne.alert.infra.AlertRepository;
+import com.ondongne.alert.infra.AppMetaRepository;
 import com.ondongne.alert.infra.AppearanceRepository;
 import com.ondongne.alert.infra.LocalPhotoStorage;
 import com.ondongne.alert.infra.MissingPersonRepository;
+import com.ondongne.common.error.BusinessException;
+import com.ondongne.common.error.ErrorCode;
 import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -47,6 +52,8 @@ public class SeedAlertService {
 
 	private final AppearanceRepository appearanceRepository;
 
+	private final AppMetaRepository appMetaRepository;
+
 	private final LocalPhotoStorage photoStorage;
 
 	private final AppearanceValidator validator;
@@ -60,12 +67,13 @@ public class SeedAlertService {
 	private final BigDecimal seedLng;
 
 	public SeedAlertService(AlertRepository alertRepository, MissingPersonRepository missingPersonRepository,
-			AppearanceRepository appearanceRepository, LocalPhotoStorage photoStorage, AppearanceValidator validator,
-			Clock clock, @Value("${ondongne.seed.lat}") BigDecimal seedLat,
+			AppearanceRepository appearanceRepository, AppMetaRepository appMetaRepository,
+			LocalPhotoStorage photoStorage, AppearanceValidator validator, Clock clock, @Value("${ondongne.seed.lat}") BigDecimal seedLat,
 			@Value("${ondongne.seed.lng}") BigDecimal seedLng) {
 		this.alertRepository = alertRepository;
 		this.missingPersonRepository = missingPersonRepository;
 		this.appearanceRepository = appearanceRepository;
+		this.appMetaRepository = appMetaRepository;
 		this.photoStorage = photoStorage;
 		this.validator = validator;
 		this.clock = clock;
@@ -98,6 +106,20 @@ public class SeedAlertService {
 		this.appearanceRepository.save(appearance);
 
 		return alert.getId();
+	}
+
+	/**
+	 * 같은 내용의 시드 경보를 새 번호로 다시 만든다(FR-006a). 해제된 이전 시드는 건드리지 않는다. 버튼을 연달아 눌러도 두 건이
+	 * 생기지 않게 시드 표시 행을 잠그고 확인한다.
+	 * @throws BusinessException 진행 중인 시드가 있으면 {@code SEED_ALREADY_ACTIVE}
+	 */
+	@Transactional
+	public Alert recreate() {
+		this.appMetaRepository.findForUpdate(AppMeta.SEED_INITIALIZED);
+		if (this.alertRepository.existsBySeedTrueAndStatus(AlertStatus.ACTIVE)) {
+			throw new BusinessException(ErrorCode.SEED_ALREADY_ACTIVE);
+		}
+		return this.alertRepository.findById(createSeed()).orElseThrow();
 	}
 
 	/**

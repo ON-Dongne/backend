@@ -30,6 +30,8 @@ public class Lexicon {
 
 	private static final Pattern WHITESPACE = Pattern.compile("[\\s\\u00A0\\u3000]+");
 
+	private static final Pattern NON_WORD = Pattern.compile("[^\\p{L}\\p{N}]+");
+
 	/** 색·품목 낱말. 긴 낱말부터 맞춰 보도록 길이 내림차순이다. */
 	private final List<Term> terms;
 
@@ -80,7 +82,17 @@ public class Lexicon {
 	 * 정규화한 값에서 사전 낱말을 앞에서부터, 같은 자리에서는 가장 긴 것으로 찾는다.
 	 */
 	public List<Term> findTerms(String normalizedValue) {
+		return match(normalizedValue).terms();
+	}
+
+	/**
+	 * 정규화한 값에서 사전 낱말을 앞에서부터, 같은 자리에서는 가장 긴 것으로 찾고, 사전에 걸리지 않은 나머지 조각도 함께 돌려준다.
+	 * 나머지 조각은 원문의 같은 구절에 있는지 대조해 "흰머리"에서 "흰 양말"이 통과하는 문제를 막는다.
+	 */
+	public MatchResult match(String normalizedValue) {
 		List<Term> found = new ArrayList<>();
+		List<String> residuals = new ArrayList<>();
+		int residualStart = 0;
 		int i = 0;
 		while (i < normalizedValue.length()) {
 			Term match = null;
@@ -91,14 +103,28 @@ public class Lexicon {
 				}
 			}
 			if (match != null) {
+				addResiduals(residuals, normalizedValue, residualStart, i);
 				found.add(match);
 				i += match.word().length();
+				residualStart = i;
 			}
 			else {
 				i++;
 			}
 		}
-		return found;
+		addResiduals(residuals, normalizedValue, residualStart, normalizedValue.length());
+		return new MatchResult(found, residuals);
+	}
+
+	private static void addResiduals(List<String> residuals, String text, int start, int end) {
+		if (start >= end) {
+			return;
+		}
+		for (String part : NON_WORD.split(text.substring(start, end))) {
+			if (!part.isEmpty()) {
+				residuals.add(part);
+			}
+		}
 	}
 
 	/**
@@ -130,6 +156,12 @@ public class Lexicon {
 
 		COLOR, ITEM
 
+	}
+
+	/**
+	 * 사전 낱말 탐색 결과. {@code residuals}는 사전 낱말 사이에 남아 원문 같은 구절에서 다시 확인해야 하는 조각이다.
+	 */
+	public record MatchResult(List<Term> terms, List<String> residuals) {
 	}
 
 	/**
