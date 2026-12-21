@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
+import com.ondongne.alert.api.dto.AlertDetailResponse;
 import com.ondongne.alert.api.dto.AlertSummaryResponse;
 import com.ondongne.alert.application.AlertQueryService;
 import com.ondongne.alert.application.AlertQueryService.AlertPhoto;
@@ -53,6 +54,16 @@ public class AlertController {
 		return ResponseEntity.ok()
 			.cacheControl(CacheControl.noStore())
 			.body(this.alertQueryService.listActive(location, radius));
+	}
+
+	/**
+	 * 경보 상세 (S-02). 없거나 해제된 경보는 같은 {@code 404 ALERT_NOT_FOUND}다.
+	 */
+	@GetMapping("/{alertId}")
+	public ResponseEntity<AlertDetailResponse> detail(@PathVariable long alertId) {
+		return ResponseEntity.ok()
+			.cacheControl(CacheControl.noStore())
+			.body(this.alertQueryService.getActiveDetail(alertId));
 	}
 
 	/**
