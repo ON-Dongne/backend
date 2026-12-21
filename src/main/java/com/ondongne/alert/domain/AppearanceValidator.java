@@ -99,9 +99,9 @@ public class AppearanceValidator {
 			return Clothing.UNKNOWN;
 		}
 		if (trimmed.length() <= CLOTHING_MAX) {
-			List<Lexicon.Term> terms = this.lexicon.findTerms(Lexicon.normalize(trimmed));
-			if (supported(raw, clauses, trimmed, terms)) {
-				return new Clothing(trimmed, colorKey(terms));
+			Lexicon.MatchResult match = this.lexicon.match(Lexicon.normalize(trimmed));
+			if (supported(raw, clauses, trimmed, match)) {
+				return new Clothing(trimmed, colorKey(match.terms()));
 			}
 		}
 		rejected.add(field);
@@ -121,7 +121,7 @@ public class AppearanceValidator {
 			if (word == null) {
 				continue;
 			}
-			if (supported(raw, clauses, word, this.lexicon.findTerms(Lexicon.normalize(word)))) {
+			if (supported(raw, clauses, word, this.lexicon.match(Lexicon.normalize(word)))) {
 				kept.add(word);
 			}
 			else {
@@ -140,15 +140,17 @@ public class AppearanceValidator {
 	}
 
 	/**
-	 * 사전 낱말을 찾았으면 그 낱말이 모두(같은 묶음 포함) 원문의 같은 구절 안에 있어야 한다. 예를 들어 원문
-	 * "검정 반소매, 흰머리"에서 "흰 반소매"는 "흰"과 "반소매"가 다른 구절에 있으므로 근거가 없다. 사전 낱말이 하나도
-	 * 없으면 값 전체가 원문에 있어야 한다.
+	 * 사전 낱말을 찾았으면 그 낱말(같은 묶음 포함)과 사전에 없는 나머지 조각이 모두 원문의 같은 구절 안에 있어야 한다.
+	 * 예를 들어 원문 "검정 반소매, 흰머리"에서 "흰 반소매"는 "흰"과 "반소매"가 다른 구절에 있고, "흰 양말"은 나머지 조각
+	 * "양말"이 같은 구절에 없으므로 근거가 없다. 사전 낱말이 하나도 없으면 값 전체가 원문에 있어야 한다.
 	 */
-	private static boolean supported(String raw, List<String> clauses, String value, List<Lexicon.Term> terms) {
-		if (terms.isEmpty()) {
+	private static boolean supported(String raw, List<String> clauses, String value, Lexicon.MatchResult match) {
+		if (match.terms().isEmpty()) {
 			return raw.contains(Lexicon.normalize(value));
 		}
-		return clauses.stream().anyMatch((clause) -> terms.stream().allMatch((term) -> term.presentIn(clause)));
+		return clauses.stream()
+			.anyMatch((clause) -> match.terms().stream().allMatch((term) -> term.presentIn(clause))
+					&& match.residuals().stream().allMatch(clause::contains));
 	}
 
 	/** 원문을 쉼표·마침표·줄바꿈으로 나누고 각 구절을 정규화한다. 빈 구절은 버린다. */
