@@ -7,6 +7,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
+import com.ondongne.alert.api.dto.AlertDetailResponse;
 import com.ondongne.alert.api.dto.AlertSummaryResponse;
 import com.ondongne.alert.domain.Alert;
 import com.ondongne.alert.domain.AlertStatus;
@@ -14,13 +15,15 @@ import com.ondongne.alert.domain.GeoDistance;
 import com.ondongne.alert.domain.MissingPerson;
 import com.ondongne.alert.infra.AlertRepository;
 import com.ondongne.alert.infra.LocalPhotoStorage;
+import com.ondongne.common.error.BusinessException;
+import com.ondongne.common.error.ErrorCode;
 
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 경보 조회. 홈 목록과 사진을 내주고, 다른 도메인(002 수색, 004 제보·관제)이 경보 상태를 확인하는 유일한 입구다
+ * 경보 조회. 홈 목록과 상세, 사진을 내주고, 다른 도메인(002 수색, 004 제보·관제)이 경보 상태를 확인하는 유일한 입구다
  * (contracts/alerts.md "B가 쓰는 방법"). 다른 도메인은 {@code alerts} 테이블을 직접 읽지 말고 이 서비스를 부른다.
  *
  * <p>해제된 경보는 어떤 조회에서도 나오지 않는다(FR-019).
@@ -68,6 +71,16 @@ public class AlertQueryService {
 			.sorted(Comparator.comparingDouble(Nearby::kilometers).thenComparing((nearby) -> nearby.alert().getId()))
 			.map((nearby) -> AlertSummaryResponse.of(nearby.alert(), GeoDistance.roundToTenth(nearby.kilometers())))
 			.toList();
+	}
+
+	/**
+	 * 진행 중 경보의 상세 (FR-015).
+	 * @throws BusinessException 경보가 없거나 해제됐으면 둘을 구별하지 않고 {@code ALERT_NOT_FOUND}(FR-019, research 2-2)
+	 */
+	public AlertDetailResponse getActiveDetail(long alertId) {
+		return this.alertRepository.findWithDetailsByIdAndStatus(alertId, AlertStatus.ACTIVE)
+			.map(AlertDetailResponse::of)
+			.orElseThrow(() -> new BusinessException(ErrorCode.ALERT_NOT_FOUND));
 	}
 
 	/**

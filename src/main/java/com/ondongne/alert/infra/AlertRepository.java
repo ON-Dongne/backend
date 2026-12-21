@@ -1,6 +1,7 @@
 package com.ondongne.alert.infra;
 
 import java.util.List;
+import java.util.Optional;
 
 import com.ondongne.alert.domain.Alert;
 import com.ondongne.alert.domain.AlertStatus;
@@ -25,6 +26,17 @@ public interface AlertRepository extends JpaRepository<Alert, Long> {
 			order by a.issuedAt desc, a.id desc
 			""")
 	List<Alert> findWithDetailsByStatus(@Param("status") AlertStatus status);
+
+	/**
+	 * 번호와 상태가 맞는 경보를 실종자와 착의까지 함께 읽는다. 실종자 행이 없어도 경보는 나온다.
+	 */
+	@Query("""
+			select a from Alert a
+			left join fetch a.missingPerson p
+			left join fetch p.appearance
+			where a.id = :id and a.status = :status
+			""")
+	Optional<Alert> findWithDetailsByIdAndStatus(@Param("id") Long id, @Param("status") AlertStatus status);
 
 	boolean existsByIdAndStatus(Long id, AlertStatus status);
 
