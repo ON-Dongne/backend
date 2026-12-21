@@ -15,6 +15,9 @@ import com.ondongne.alert.application.AlertQueryService;
 import com.ondongne.common.config.TimeConfig;
 import com.ondongne.common.error.BusinessException;
 import com.ondongne.common.error.ErrorCode;
+import com.ondongne.realtime.application.AlertRealtimePublisher;
+import com.ondongne.report.application.AdminMetricsQueryService;
+import com.ondongne.report.application.AdminMetricsQueryService.AdminMetrics;
 import com.ondongne.search.api.dto.FinishSearchResponse;
 import com.ondongne.search.api.dto.MySearchItemResponse;
 import com.ondongne.search.api.dto.MySearchesResponse;
@@ -36,6 +39,8 @@ import com.ondongne.search.infra.TrackPointRepository.DraftPoint;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -55,6 +60,14 @@ public class SearchSessionService {
 
 	private final SearchPurgeService searchPurgeService;
 
+	private final SearchDensityPurgeService searchDensityPurgeService;
+
+	private final DensityRefreshService densityRefreshService;
+
+	private final AdminMetricsQueryService adminMetricsQueryService;
+
+	private final AlertRealtimePublisher realtimePublisher;
+
 	private final TrackEvaluator trackEvaluator;
 
 	private final TransactionTemplate transactionTemplate;
@@ -63,11 +76,17 @@ public class SearchSessionService {
 
 	public SearchSessionService(AlertQueryService alertQueryService, SearchSessionRepository searchSessionRepository,
 			TrackPointRepository trackPointRepository, SearchPurgeService searchPurgeService,
+			SearchDensityPurgeService searchDensityPurgeService, DensityRefreshService densityRefreshService,
+			AdminMetricsQueryService adminMetricsQueryService, AlertRealtimePublisher realtimePublisher,
 			TrackEvaluator trackEvaluator, TransactionTemplate transactionTemplate, Clock clock) {
 		this.alertQueryService = alertQueryService;
 		this.searchSessionRepository = searchSessionRepository;
 		this.trackPointRepository = trackPointRepository;
 		this.searchPurgeService = searchPurgeService;
+		this.searchDensityPurgeService = searchDensityPurgeService;
+		this.densityRefreshService = densityRefreshService;
+		this.adminMetricsQueryService = adminMetricsQueryService;
+		this.realtimePublisher = realtimePublisher;
 		this.trackEvaluator = trackEvaluator;
 		this.transactionTemplate = transactionTemplate;
 		this.clock = clock;
@@ -114,6 +133,7 @@ public class SearchSessionService {
 
 		SearchSession created = this.searchSessionRepository
 			.saveAndFlush(SearchSession.start(alertId, userId, nowKst()));
+		scheduleKpiPublish(alertId);
 		return new StartResult(SearchSessionResponse.of(created, false, emptyEvaluation()), true);
 	}
 
@@ -185,6 +205,12 @@ public class SearchSessionService {
 		}
 
 		IngestOutcome outcome = ingestAndEvaluate(session, rawInputs);
+		DensityRefreshService.RefreshResult refresh = this.densityRefreshService
+			.reconcileRealSession(session.getAlertId(), session.getId(), session.getUserId(),
+					outcome.evaluation().segments());
+		if (refresh.skippedDueToInactive()) {
+			throw new LateReleaseDetectedException(session.getAlertId());
+		}
 
 		int acceptedCount = 0;
 		int rejectedAccuracyCount = 0;
@@ -258,10 +284,20 @@ public class SearchSessionService {
 			throw new BusinessException(ErrorCode.SESSION_ENDED);
 		}
 
+		EvaluationResult eval;
 		if (!points.isEmpty()) {
-			ingestAndEvaluate(session, points);
+			eval = ingestAndEvaluate(session, points).evaluation();
+		}
+		else {
+			eval = evaluateSession(sessionId);
 		}
 		session.complete(nowKst());
+		DensityRefreshService.RefreshResult refresh = this.densityRefreshService
+			.reconcileRealSession(session.getAlertId(), session.getId(), session.getUserId(), eval.segments());
+		if (refresh.skippedDueToInactive()) {
+			throw new LateReleaseDetectedException(session.getAlertId());
+		}
+		scheduleKpiPublish(session.getAlertId());
 		return FinishSearchResponse.of(session);
 	}
 
@@ -280,7 +316,7 @@ public class SearchSessionService {
 		boolean purgedAny = false;
 		for (Long alertId : alertIdsToCheck) {
 			if (this.alertQueryService.isReleased(alertId)) {
-				this.searchPurgeService.purgeByAlertId(alertId);
+				purgeIfOfficiallyReleased(alertId);
 				purgedAny = true;
 			}
 		}
@@ -372,6 +408,25 @@ public class SearchSessionService {
 	private void purgeIfOfficiallyReleased(long alertId) {
 		if (this.alertQueryService.isReleased(alertId)) {
 			this.searchPurgeService.purgeByAlertId(alertId);
+			this.searchDensityPurgeService.purgeByAlertId(alertId);
+		}
+	}
+
+	private void scheduleKpiPublish(long alertId) {
+		if (TransactionSynchronizationManager.isActualTransactionActive()
+				&& TransactionSynchronizationManager.isSynchronizationActive()) {
+			TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+				@Override
+				public void afterCommit() {
+					AdminMetrics metrics = SearchSessionService.this.adminMetricsQueryService.getMetrics(alertId);
+					SearchSessionService.this.realtimePublisher.publishKpiUpdated(alertId, metrics.activeSearchers(),
+							metrics.unhandledReports());
+				}
+			});
+		}
+		else {
+			AdminMetrics metrics = this.adminMetricsQueryService.getMetrics(alertId);
+			this.realtimePublisher.publishKpiUpdated(alertId, metrics.activeSearchers(), metrics.unhandledReports());
 		}
 	}
 
