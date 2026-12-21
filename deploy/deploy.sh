@@ -30,16 +30,26 @@ if [[ ! -d "$FRONTEND_DIR" ]]; then
   exit 1
 fi
 
+# 이 값이 없으면 화면이 서버 대신 목 데이터를 보여 준다(frontend src/api/client.js)
+if [[ "${VITE_USE_MOCK:-}" != "false" ]] && ! grep -qsE '^VITE_USE_MOCK=false[[:space:]]*$' "$FRONTEND_DIR/.env.production.local"; then
+  echo "$FRONTEND_DIR/.env.production.local에 VITE_USE_MOCK=false를 넣은 뒤 다시 실행하세요." >&2
+  exit 1
+fi
+
+# 빌드가 모두 성공한 뒤에만 떠 있는 서비스를 바꾼다
 echo "[1/3] 화면 빌드"
 (cd "$FRONTEND_DIR" && npm ci && npm run build)
-# 이전 배포의 화면 파일을 비우고 새 빌드로 바꾼다
-rm -rf ./deploy/www
-mkdir -p ./deploy/www ./deploy/certbot
-cp -r "$FRONTEND_DIR/dist/." ./deploy/www/
 
 echo "[2/3] 서버 jar 빌드"
-./gradlew bootJar
+# 실행 권한이 없는 체크아웃에서도 돌도록 bash로 부른다
+bash ./gradlew bootJar
 
-echo "[3/3] 컨테이너 실행"
+echo "[3/3] 화면 교체와 컨테이너 실행"
+# 이전 화면 파일을 비운다. 폴더 자체를 지우면 떠 있는 nginx에는 지워진 옛 폴더가 묶여 403이 난다
+mkdir -p ./deploy/www ./deploy/certbot
+find ./deploy/www -mindepth 1 -delete
+cp -r "$FRONTEND_DIR/dist/." ./deploy/www/
 docker compose -f compose.prod.yaml up -d --build
+# 바뀐 nginx 설정, 화면 폴더, 새 backend 주소를 다시 읽게 한다
+docker compose -f compose.prod.yaml up -d --no-deps --force-recreate nginx
 docker compose -f compose.prod.yaml ps
