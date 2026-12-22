@@ -42,7 +42,7 @@ public class DensityQueryService {
 	}
 
 	public DensityResponse getDensity(long alertId) {
-		if (!this.alertQueryService.isActive(alertId)) {
+		if (!this.alertQueryService.isCitizenVisible(alertId)) {
 			if (this.alertQueryService.isReleased(alertId)) {
 				this.purgeService.purgeByAlertId(alertId);
 			}

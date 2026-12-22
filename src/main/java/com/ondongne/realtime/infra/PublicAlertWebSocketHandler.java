@@ -51,7 +51,7 @@ public class PublicAlertWebSocketHandler extends TextWebSocketHandler {
 			this.sessionRegistry.closeSafe(session, CLOSE_NOT_FOUND);
 			return;
 		}
-		if (!this.alertQueryService.isActive(alertId)) {
+		if (!this.alertQueryService.isCitizenVisible(alertId)) {
 			if (this.alertQueryService.isReleased(alertId)) {
 				OffsetDateTime now = OffsetDateTime.now(this.clock)
 					.atZoneSameInstant(TimeConfig.KST)

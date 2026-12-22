@@ -106,7 +106,7 @@ public class SearchSessionService {
 			}
 		}
 
-		if (!this.alertQueryService.isActive(alertId)) {
+		if (!this.alertQueryService.isCitizenVisible(alertId)) {
 			purgeIfOfficiallyReleased(alertId);
 			throw new BusinessException(ErrorCode.ALERT_NOT_FOUND);
 		}
@@ -131,6 +131,13 @@ public class SearchSessionService {
 			return new StartResult(SearchSessionResponse.of(existing, true, eval), false);
 		}
 
+		if (!this.alertQueryService.isJoinable(alertId)) {
+			if (!this.alertQueryService.isCitizenVisible(alertId)) {
+				purgeIfOfficiallyReleased(alertId);
+				throw new BusinessException(ErrorCode.ALERT_NOT_FOUND);
+			}
+			throw new BusinessException(ErrorCode.ALERT_NOT_JOINABLE);
+		}
 		SearchSession created = this.searchSessionRepository
 			.saveAndFlush(SearchSession.start(alertId, userId, nowKst()));
 		scheduleKpiPublish(alertId);

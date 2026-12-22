@@ -84,7 +84,7 @@ public class ReportService {
 		String trimmedMemo = validateMemo(command.memo());
 		validateCoordinates(command.lat(), command.lng());
 
-		if (!this.alertQueryService.isActive(alertId)) {
+		if (!this.alertQueryService.isCitizenVisible(alertId)) {
 			purgeIfOfficiallyReleased(alertId);
 			throw new BusinessException(ErrorCode.ALERT_RELEASED);
 		}
@@ -102,7 +102,7 @@ public class ReportService {
 	private ReportCreateResponse doCreateReport(long alertId, long reporterId, BigDecimal lat, BigDecimal lng,
 			OffsetDateTime seenAt, String trimmedMemo, MultipartFile photo) {
 		acquireAlertLock(alertId);
-		if (!this.alertQueryService.isActive(alertId)) {
+		if (!this.alertQueryService.isCitizenVisible(alertId)) {
 			throw new LateReleaseDetectedException(alertId);
 		}
 

@@ -127,7 +127,9 @@ public class DefaultAlertRealtimePublisher implements AlertRealtimePublisher {
 		Map<String, Object> payload = Map.of("type", "DENSITY_UPDATED", "alertId", snapshot.alertId(), "updatedAt",
 				snapshot.updatedAt(), "cells", snapshot.cells());
 		String json = this.jsonMapper.writeValueAsString(payload);
-		this.sessionRegistry.broadcastToAlert(alertId, json);
+		if (this.alertQueryService.isCitizenVisible(alertId)) {
+			this.sessionRegistry.broadcastToAlert(alertId, json);
+		}
 		this.sessionRegistry.broadcastToAdmins(json);
 	}
 
