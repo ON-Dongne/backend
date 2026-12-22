@@ -46,6 +46,13 @@ class ApiDocsProfileTest extends PostgresTestBase {
 	static void requiredProperties(DynamicPropertyRegistry registry) {
 		registry.add("ondongne.upload-dir", () -> uploadDir.toString());
 		registry.add("ondongne.auth.jwt-secret", () -> "api-docs-test-jwt-secret-key-at-least-32-bytes");
+		// local·prod는 test 프로필을 끄므로 수집기가 켜지고 개발 PC .env의 공공·OpenAI 키를 읽는다. 밖으로 나가지 않게 막는다
+		registry.add("ondongne.sync.enabled", () -> "false");
+		registry.add("ondongne.sync.disaster-sms.service-key", () -> "");
+		registry.add("ondongne.sync.safe182.esntl-id", () -> "");
+		registry.add("ondongne.sync.safe182.auth-key", () -> "");
+		registry.add("ondongne.sync.kakao-local.rest-api-key", () -> "");
+		registry.add("openai.api-key", () -> "");
 	}
 
 	@Nested

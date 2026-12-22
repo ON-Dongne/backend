@@ -1,6 +1,7 @@
 package com.ondongne.alert.infra;
 
 import java.net.http.HttpClient;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -50,6 +51,24 @@ public class OpenAiAppearanceExtractor implements AppearanceExtractor {
 			"required", FIELDS, "properties", Map.of("heightCm", Map.of("type", List.of("integer", "null")), "bodyType",
 					TEXT, "top", TEXT, "bottom", TEXT, "shoes", TEXT, "features", TEXT));
 
+	/** 003 수집 경보에 더하는 지시 (003 contracts/appearance-extraction-delta.md 1절). */
+	private static final String PERSON_INSTRUCTIONS = INSTRUCTIONS + """
+			- lastSeenPlace: 원문에 적힌 목격·실종 장소 문자열.
+			- nameMasked: 원문에 적힌 실종자 이름(가린 이름이면 그대로).
+			- gender: 남성이면 M, 여성이면 F.
+			- age: 나이 숫자.
+			""";
+
+	private static final List<String> PERSON_FIELDS = List.of("heightCm", "bodyType", "top", "bottom", "shoes",
+			"features", "lastSeenPlace", "nameMasked", "gender", "age");
+
+	private static final Map<String, Object> PERSON_SCHEMA = Map.of("type", "object", "additionalProperties", false,
+			"required", PERSON_FIELDS, "properties",
+			Map.of("heightCm", Map.of("type", List.of("integer", "null")), "bodyType", TEXT, "top", TEXT, "bottom",
+					TEXT, "shoes", TEXT, "features", TEXT, "lastSeenPlace", TEXT, "nameMasked", TEXT, "gender",
+					Map.of("type", List.of("string", "null"), "enum", Arrays.asList("M", "F", null)), "age",
+					Map.of("type", List.of("integer", "null"))));
+
 	private final OpenAiProperties properties;
 
 	private final JsonMapper jsonMapper;
@@ -75,6 +94,17 @@ public class OpenAiAppearanceExtractor implements AppearanceExtractor {
 
 	@Override
 	public Optional<ExtractedAppearance> extract(String rawMessage) {
+		return call(rawMessage, INSTRUCTIONS, SCHEMA, FIELDS);
+	}
+
+	/** 003 수집 경보용. 착의와 함께 장소·가린 이름·성별·나이를 뽑는다. 001 모의 발령은 {@link #extract}만 쓴다. */
+	@Override
+	public Optional<ExtractedAppearance> extractWithPerson(String rawMessage) {
+		return call(rawMessage, PERSON_INSTRUCTIONS, PERSON_SCHEMA, PERSON_FIELDS);
+	}
+
+	private Optional<ExtractedAppearance> call(String rawMessage, String instructions, Map<String, Object> schema,
+			List<String> fields) {
 		if (this.properties.getApiKey().isBlank()) {
 			log.warn("appearance extraction skipped: api key is empty");
 			return Optional.empty();
@@ -84,10 +114,10 @@ public class OpenAiAppearanceExtractor implements AppearanceExtractor {
 				.uri(this.properties.getBaseUrl().replaceAll("/+$", "") + "/responses")
 				.headers((headers) -> headers.setBearerAuth(this.properties.getApiKey()))
 				.contentType(MediaType.APPLICATION_JSON)
-				.body(this.jsonMapper.writeValueAsBytes(requestBody(rawMessage)))
+				.body(this.jsonMapper.writeValueAsBytes(requestBody(rawMessage, instructions, schema)))
 				.retrieve()
 				.body(byte[].class);
-			Optional<ExtractedAppearance> result = parse(body);
+			Optional<ExtractedAppearance> result = parse(body, fields);
 			if (result.isEmpty()) {
 				log.warn("appearance extraction failed: unexpected response shape");
 			}
@@ -102,15 +132,15 @@ public class OpenAiAppearanceExtractor implements AppearanceExtractor {
 		return Optional.empty();
 	}
 
-	private Map<String, Object> requestBody(String rawMessage) {
+	private Map<String, Object> requestBody(String rawMessage, String instructions, Map<String, Object> schema) {
 		return Map.of("model", this.properties.getModel(), "reasoning", Map.of("effort", "none"),
 				// 응답을 모델 쪽에 저장하지 않도록 요청한다(헌법 III)
-				"store", false, "instructions", INSTRUCTIONS, "input", rawMessage, "text", Map.of("format",
-						Map.of("type", "json_schema", "name", "appearance", "strict", true, "schema", SCHEMA)));
+				"store", false, "instructions", instructions, "input", rawMessage, "text", Map.of("format",
+						Map.of("type", "json_schema", "name", "appearance", "strict", true, "schema", schema)));
 	}
 
 	/** 완료된 응답의 글에서 여섯 항목을 읽는다. 스키마와 다르면 비어 있다. */
-	private Optional<ExtractedAppearance> parse(byte[] body) {
+	private Optional<ExtractedAppearance> parse(byte[] body, List<String> fields) {
 		if (body == null) {
 			return Optional.empty();
 		}
@@ -121,28 +151,42 @@ public class OpenAiAppearanceExtractor implements AppearanceExtractor {
 		for (JsonNode item : response.path("output")) {
 			for (JsonNode content : item.path("content")) {
 				if ("output_text".equals(content.path("type").asString(""))) {
-					return toAppearance(this.jsonMapper.readTree(content.path("text").asString("")));
+					return toAppearance(this.jsonMapper.readTree(content.path("text").asString("")), fields);
 				}
 			}
 		}
 		return Optional.empty();
 	}
 
-	private static Optional<ExtractedAppearance> toAppearance(JsonNode node) {
-		if (!node.isObject() || !Set.copyOf(node.propertyNames()).equals(Set.copyOf(FIELDS))) {
+	private static Optional<ExtractedAppearance> toAppearance(JsonNode node, List<String> fields) {
+		if (!node.isObject() || !Set.copyOf(node.propertyNames()).equals(Set.copyOf(fields))) {
 			return Optional.empty();
 		}
 		JsonNode height = node.get("heightCm");
 		if (!height.isNull() && !(height.isIntegralNumber() && height.canConvertToInt())) {
 			return Optional.empty();
 		}
-		for (String field : FIELDS.subList(1, FIELDS.size())) {
+		for (String field : fields) {
+			if (field.equals("heightCm") || field.equals("age")) {
+				continue;
+			}
 			if (!node.get(field).isNull() && !node.get(field).isString()) {
 				return Optional.empty();
 			}
 		}
+		Integer age = null;
+		if (fields.contains("age")) {
+			JsonNode ageNode = node.get("age");
+			if (!ageNode.isNull() && !(ageNode.isIntegralNumber() && ageNode.canConvertToInt())) {
+				return Optional.empty();
+			}
+			age = ageNode.isNull() ? null : ageNode.intValue();
+		}
+		boolean person = fields.contains("nameMasked");
 		return Optional.of(new ExtractedAppearance(height.isNull() ? null : height.intValue(), text(node, "bodyType"),
-				text(node, "top"), text(node, "bottom"), text(node, "shoes"), text(node, "features")));
+				text(node, "top"), text(node, "bottom"), text(node, "shoes"), text(node, "features"),
+				person ? text(node, "lastSeenPlace") : null, person ? text(node, "nameMasked") : null,
+				person ? text(node, "gender") : null, age));
 	}
 
 	private static String text(JsonNode node, String field) {

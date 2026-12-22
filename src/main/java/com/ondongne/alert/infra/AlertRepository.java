@@ -77,6 +77,12 @@ public interface AlertRepository extends JpaRepository<Alert, Long> {
 
 	boolean existsByIdAndStatus(Long id, AlertStatus status);
 
+	/** 긴급재난문자 일련번호로 찾는다(research 1-5). */
+	Optional<Alert> findBySourceAndMsgSn(AlertSource source, String msgSn);
+
+	/** 안전Dream 실종자 번호로 찾는다(research 1-5). */
+	Optional<Alert> findBySourceAndSafe182Id(AlertSource source, String safe182Id);
+
 	boolean existsByIdAndStatusAndVisibilityIn(Long id, AlertStatus status, Collection<AlertVisibility> visibilities);
 
 	/** FR-006a: 진행 중인 시드 경보가 있는지. */

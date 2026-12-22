@@ -171,6 +171,21 @@ public class Alert {
 		this.releasedAt = releasedAt;
 	}
 
+	/** 출처 응답에서 다시 확인했다(research 1-5). 누락 횟수는 US3 누락 계산이 고친다. */
+	public void seenInSource(OffsetDateTime at) {
+		this.lastSeenInSourceAt = at;
+	}
+
+	/**
+	 * 장소가 비어 있을 때만 착의 추출이 원문에서 찾은 장소를 넣는다(contracts/appearance-extraction-delta.md 3절). 좌표는
+	 * 바꾸지 않는다. 200자를 넘으면 넣지 않는다.
+	 */
+	public void fillLastSeenAddr(String place) {
+		if (this.lastSeenAddr == null && place != null && !place.isBlank() && place.strip().length() <= 200) {
+			this.lastSeenAddr = place.strip();
+		}
+	}
+
 	public boolean isActive() {
 		return this.status == AlertStatus.ACTIVE;
 	}

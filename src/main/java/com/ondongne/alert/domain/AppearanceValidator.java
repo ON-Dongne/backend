@@ -45,6 +45,84 @@ public class AppearanceValidator {
 		this.lexicon = lexicon;
 	}
 
+	static final String LAST_SEEN_PLACE = "lastSeenPlace";
+
+	static final String NAME_MASKED = "nameMasked";
+
+	static final String GENDER = "gender";
+
+	static final String AGE = "age";
+
+	/** data-model.md {@code missing_persons.name_masked} 길이. */
+	private static final int NAME_MAX = 20;
+
+	/** data-model.md {@code alerts.last_seen_addr} 길이. */
+	private static final int PLACE_MAX = 200;
+
+	/**
+	 * 003 수집 경보의 장소·가린 이름·성별·나이를 원문과 대조한다 (003 contracts/appearance-extraction-delta.md 2절). 원문에
+	 * 근거가 없으면 {@code null}로 두고 이름을 남긴다. 이름은 첫 글자만 남기고 가린다.
+	 */
+	public ValidatedPerson validatePerson(String rawMessage, ExtractedAppearance extracted) {
+		if (rawMessage == null) {
+			return ValidatedPerson.EMPTY;
+		}
+		String compact = rawMessage.replaceAll("\\s+", "");
+		List<String> rejected = new ArrayList<>();
+		String place = trimToNull(extracted.lastSeenPlace());
+		if (place != null && (place.length() > PLACE_MAX || !compact.contains(place.replaceAll("\\s+", "")))) {
+			rejected.add(LAST_SEEN_PLACE);
+			place = null;
+		}
+		String name = trimToNull(extracted.nameMasked());
+		String masked = null;
+		if (name != null) {
+			String first = name.substring(0, name.offsetByCodePoints(0, 1));
+			if (compact.contains(first)) {
+				masked = mask(name);
+			}
+			else {
+				rejected.add(NAME_MASKED);
+			}
+		}
+		Gender gender = checkGender(rawMessage, extracted.gender(), rejected);
+		Integer age = checkAge(rawMessage, extracted.age(), rejected);
+		return new ValidatedPerson(place, masked, gender, age, rejected);
+	}
+
+	private static Gender checkGender(String raw, String value, List<String> rejected) {
+		String trimmed = trimToNull(value);
+		if (trimmed == null) {
+			return null;
+		}
+		if ("M".equals(trimmed) && raw.contains("남")) {
+			return Gender.M;
+		}
+		if ("F".equals(trimmed) && raw.contains("여")) {
+			return Gender.F;
+		}
+		rejected.add(GENDER);
+		return null;
+	}
+
+	private static Integer checkAge(String raw, Integer age, List<String> rejected) {
+		if (age == null) {
+			return null;
+		}
+		if (age >= 0 && age <= 120 && Pattern.compile("(?<!\\d)" + age + "\\s*(세|살)").matcher(raw).find()) {
+			return age;
+		}
+		rejected.add(AGE);
+		return null;
+	}
+
+	/** 첫 글자만 남기고 ○로 가린다. 이미 가린 이름은 그대로다. */
+	private static String mask(String name) {
+		String compact = name.replaceAll("\\s+", "");
+		int length = Math.min(compact.codePointCount(0, compact.length()), NAME_MAX);
+		return compact.substring(0, compact.offsetByCodePoints(0, 1)) + "○".repeat(length - 1);
+	}
+
 	public ValidatedAppearance validate(String rawMessage, ExtractedAppearance extracted) {
 		String raw = Lexicon.normalize(rawMessage);
 		List<String> clauses = clauses(rawMessage);
