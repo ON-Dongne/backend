@@ -415,9 +415,6 @@ class SyncCallRecordTest extends SyncTestSupport {
 				this.upserter, this.recorder, this.sourceStateService, properties, this.clock);
 	}
 
-	private static void respondJson(MockRestServiceServer server, String json) {
-		server.expect(anything()).andRespond(withSuccess(json, MediaType.APPLICATION_JSON));
-	}
 
 	/** 고정 문자 응답의 발송 날짜를 오늘로 바꾼다. */
 	private String todaySms() {

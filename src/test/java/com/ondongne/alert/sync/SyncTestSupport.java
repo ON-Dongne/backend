@@ -7,6 +7,9 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
 
 import com.ondongne.alert.sync.infra.SyncHttpClients;
 import com.ondongne.support.PostgresTestBase;
@@ -104,6 +107,62 @@ public abstract class SyncTestSupport extends PostgresTestBase {
 	protected String searchStatus(long sessionId) {
 		return this.jdbc.queryForObject("SELECT status FROM search_sessions WHERE session_id = ?", String.class,
 				sessionId);
+	}
+
+	/** 수집기에 넣을 가짜 키. 값은 가상이다. */
+	protected static SyncProperties keyedProperties() {
+		SyncProperties properties = new SyncProperties();
+		properties.getDisasterSms().setServiceKey("test-key");
+		properties.getSafe182().setEsntlId("test-id");
+		properties.getSafe182().setAuthKey("test-key");
+		return properties;
+	}
+
+	/** 다음 요청 하나에 JSON을 돌려준다. */
+	protected static void respondJson(MockRestServiceServer server, String json) {
+		server.expect(anything()).andRespond(withSuccess(json, MediaType.APPLICATION_JSON));
+	}
+
+	/**
+	 * 가상 안전Dream 응답. {@code totalCount}는 행 수와 같다.
+	 */
+	protected static String safe182Json(List<Safe182Row> rows) {
+		return safe182Json(rows.size(), "00", rows);
+	}
+
+	/** 결과 코드와 전체 건수를 정해 만든 가상 안전Dream 응답. */
+	protected static String safe182Json(int totalCount, String resultCode, List<Safe182Row> rows) {
+		StringBuilder list = new StringBuilder();
+		for (int i = 0; i < rows.size(); i++) {
+			Safe182Row row = rows.get(i);
+			if (i > 0) {
+				list.append(',');
+			}
+			list.append("""
+					{"rnum":%d,"occrde":"%s","alldressingDscd":"회색 점퍼, 검정 바지","ageNow":"%d","age":%d,
+					 "writngTrgetDscd":"070","sexdstnDscd":"%s","etcSpfeatr":"키 165cm","occrAdres":"%s",
+					 "nm":"%s","msspsnIdntfccd":%s,"tknphotolength":0,"tknphotoFile":""}
+					""".formatted(i + 1, row.occurredOn().format(DateTimeFormatter.BASIC_ISO_DATE), row.age(), row.age(),
+					row.male() ? "남자" : "여자", row.address(), row.name(), row.id()));
+		}
+		return """
+				{"totalCount":%d,"list":[%s],"result":"%s","msg":"OK"}
+				""".formatted(totalCount, list, resultCode);
+	}
+
+	/** 안전Dream 가상 실종자 한 줄. 이름·주소는 가상 값이다. */
+	protected record Safe182Row(String id, LocalDate occurredOn, String name, boolean male, int age, String address) {
+
+		/** 번호와 발생일만 다른 기본 행. */
+		public static Safe182Row of(String id, LocalDate occurredOn) {
+			return new Safe182Row(id, occurredOn, "가나다", true, 79, "서울특별시 가상구 가상동");
+		}
+
+	}
+
+	/** 수색 세션과 위치를 지운다. 002 테이블에는 경보 외래 키가 없어 테스트가 직접 지운다. */
+	protected void deleteSearch(long sessionId) {
+		this.jdbc.update("DELETE FROM search_sessions WHERE session_id = ?", sessionId);
 	}
 
 	/** 가짜 출처 서버 묶음. */

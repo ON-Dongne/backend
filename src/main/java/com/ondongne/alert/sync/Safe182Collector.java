@@ -3,6 +3,8 @@ package com.ondongne.alert.sync;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Objects;
 
 import com.ondongne.alert.domain.AlertSource;
 import com.ondongne.alert.sync.CollectorSupport.Tally;
@@ -17,7 +19,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * 안전Dream 수집기 (tasks T023). 최근 8일 발생분을 받아, 표시 기한(발생일 00:00 KST+7일)이 지나지 않은 건만 새로 등록하고
- * 이미 등록된 건은 기한이 지나도 확인 시각을 고친다(FR-002a, research 3-4). 누락 계산은 US3에서 붙인다.
+ * 이미 등록된 건은 기한이 지나도 확인 시각을 고친다(FR-002a, research 3-4). 정상 조회로 모든 페이지를 받은 회차만
+ * {@link MissTracker}로 누락을 센다(FR-018). 실패·출처 오류 코드·일부 페이지 회차는 세지 않는다.
  */
 @Component
 public class Safe182Collector implements SourceCollector {
@@ -28,6 +31,8 @@ public class Safe182Collector implements SourceCollector {
 
 	private final CollectedAlertUpserter upserter;
 
+	private final MissTracker missTracker;
+
 	private final SyncCallRecorder recorder;
 
 	private final SourceStateService sourceStateService;
@@ -36,10 +41,11 @@ public class Safe182Collector implements SourceCollector {
 
 	private final Clock clock;
 
-	public Safe182Collector(Safe182Client client, CollectedAlertUpserter upserter, SyncCallRecorder recorder,
-			SourceStateService sourceStateService, SyncProperties properties, Clock clock) {
+	public Safe182Collector(Safe182Client client, CollectedAlertUpserter upserter, MissTracker missTracker,
+			SyncCallRecorder recorder, SourceStateService sourceStateService, SyncProperties properties, Clock clock) {
 		this.client = client;
 		this.upserter = upserter;
+		this.missTracker = missTracker;
 		this.recorder = recorder;
 		this.sourceStateService = sourceStateService;
 		this.properties = properties;
@@ -77,6 +83,14 @@ public class Safe182Collector implements SourceCollector {
 					tally.skippedInvalid++;
 					log.warn("safe182 item skipped type={}", ex.getClass().getSimpleName());
 				}
+			}
+			if (fetched.complete()) {
+				List<String> seenIds = fetched.persons().stream().map(Safe182Person::id).filter(Objects::nonNull).toList();
+				tally.missed = this.missTracker.apply(seenIds, now);
+			}
+			else {
+				log.warn("safe182 partial response total={} received={}; miss not counted", fetched.total(),
+						fetched.persons().size());
 			}
 			this.recorder.success(source(), started, "00", tally.counts());
 		}

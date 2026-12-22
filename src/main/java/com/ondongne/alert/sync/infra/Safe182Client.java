@@ -165,6 +165,14 @@ public class Safe182Client {
 	 * @param persons 받은 실종자
 	 */
 	public record Fetched(int total, List<Safe182Person> persons) {
+
+		/**
+		 * 출처가 알려 준 전체 건수를 모두 받았는지. 덜 받은 회차는 누락을 세지 않는다(research 3-4, FR-017).
+		 */
+		public boolean complete() {
+			return this.persons.size() >= this.total;
+		}
+
 	}
 
 }
