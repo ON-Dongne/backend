@@ -32,7 +32,7 @@ public class MissingPerson {
 	@JoinColumn(name = "alert_id", nullable = false, unique = true)
 	private Alert alert;
 
-	@Column(nullable = false)
+	/** 실종 일시. 재난문자에 없으면 {@code null}이고 화면은 "미상"으로 보인다(003). */
 	private OffsetDateTime missingAt;
 
 	@Column(length = 20)

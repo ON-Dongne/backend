@@ -1,0 +1,22 @@
+{
+  "totalCount": 1,
+  "list": [
+    {
+      "rnum": 1,
+      "occrde": "20261222",
+      "alldressingDscd": "회색 점퍼, 검정 바지, 흰색 운동화",
+      "ageNow": "79",
+      "age": 79,
+      "writngTrgetDscd": "070",
+      "sexdstnDscd": "남자",
+      "etcSpfeatr": "키 165cm, 보통 체형, 흰머리",
+      "occrAdres": "서울특별시 가상구 가상동 가상공원",
+      "nm": "가나다",
+      "msspsnIdntfccd": 9000001,
+      "tknphotolength": 22,
+      "tknphotoFile": "/9j/4AAQSkZJRgABAQAAAQABAAD/2Q=="
+    }
+  ],
+  "result": "00",
+  "msg": "OK"
+}
