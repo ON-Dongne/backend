@@ -23,6 +23,7 @@ public enum ErrorCode {
 	SESSION_ENDED(HttpStatus.CONFLICT, "이미 종료된 수색입니다."),
 	ALERT_RELEASED(HttpStatus.CONFLICT, "종료되었거나 해제된 경보입니다."),
 	ALERT_NOT_JOINABLE(HttpStatus.CONFLICT, "현재 새 참여를 받지 않는 경보입니다."),
+	SOURCE_ALREADY_VERIFIED(HttpStatus.CONFLICT, "이미 검증된 출처입니다."),
 	SYNTHETIC_NOT_ALLOWED_FOR_REAL_ALERT(HttpStatus.CONFLICT, "실제 경보에는 합성 참여자 경로를 투입할 수 없습니다."),
 	REPORT_NOT_FOUND(HttpStatus.NOT_FOUND, "제보를 찾을 수 없습니다."),
 	UNSUPPORTED_PHOTO_FORMAT(HttpStatus.BAD_REQUEST, "지원하지 않는 사진 형식입니다. (jpg, png, webp만 가능)"),
