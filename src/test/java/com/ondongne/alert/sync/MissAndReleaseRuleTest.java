@@ -153,7 +153,7 @@ class MissAndReleaseRuleTest extends SyncTestSupport {
 
 		collector.collect();
 		assertVisibility(alertId, "HIDDEN_MISSING", 2);
-		assertThat(results()).containsExactly("OK", "OK_EMPTY", "HTTP_ERROR", "HTTP_ERROR", "OK_EMPTY");
+		assertThat(results()).containsExactly("OK", "OK_EMPTY", "RATE_LIMITED", "HTTP_ERROR", "OK_EMPTY");
 		assertThat(sourceCodes().get(2)).isEqualTo("80");
 		sources.verify();
 	}

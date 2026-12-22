@@ -67,10 +67,22 @@ public class SyncCallRecorder {
 		return record(source, startedAt, result, code, SyncCounts.NONE);
 	}
 
-	/** 출처가 오류 결과 코드를 준 경우(HTTP 200이지만 실패). */
+	/**
+	 * 출처가 오류 결과 코드를 준 경우. 하루 호출 한도 초과 코드(긴급재난문자 게이트웨이 {@code 22}, 안전Dream {@code 80})는
+	 * {@code RATE_LIMITED}, 그 밖에는 {@code HTTP_ERROR}다(contracts/public-sources.md 4절, T064).
+	 */
 	@Transactional
 	public SyncCall sourceError(AlertSource source, OffsetDateTime startedAt, String sourceCode) {
-		return record(source, startedAt, SyncResult.HTTP_ERROR, sourceCode, SyncCounts.NONE);
+		SyncResult result = isRateLimitCode(source, sourceCode) ? SyncResult.RATE_LIMITED : SyncResult.HTTP_ERROR;
+		return record(source, startedAt, result, sourceCode, SyncCounts.NONE);
+	}
+
+	static boolean isRateLimitCode(AlertSource source, String sourceCode) {
+		return switch (source) {
+			case DISASTER_SMS -> "22".equals(sourceCode);
+			case SAFE182 -> "80".equals(sourceCode);
+			default -> false;
+		};
 	}
 
 	@Transactional
@@ -87,12 +99,12 @@ public class SyncCallRecorder {
 	}
 
 	/**
-	 * 예외를 결과로 나눈다 (contracts/public-sources.md 4절). HTTP 상태 오류는 {@code HTTP_ERROR}, 시간 초과는
+	 * 예외를 결과로 나눈다 (contracts/public-sources.md 4절). HTTP 상태 오류는 {@code HTTP_ERROR}(429는 {@code RATE_LIMITED}), 시간 초과는
 	 * {@code TIMEOUT}, 응답 해석 실패는 {@code PARSE_ERROR}. 연결 실패 같은 그 밖의 입출력 오류는 {@code HTTP_ERROR}로 본다.
 	 */
 	public static SyncResult classify(Exception error) {
-		if (error instanceof RestClientResponseException) {
-			return SyncResult.HTTP_ERROR;
+		if (error instanceof RestClientResponseException http) {
+			return (http.getStatusCode().value() == 429) ? SyncResult.RATE_LIMITED : SyncResult.HTTP_ERROR;
 		}
 		if (hasCause(error, SocketTimeoutException.class) || hasCause(error, HttpTimeoutException.class)) {
 			return SyncResult.TIMEOUT;
