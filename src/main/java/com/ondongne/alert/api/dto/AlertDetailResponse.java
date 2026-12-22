@@ -38,11 +38,18 @@ public record AlertDetailResponse(long alertId, String source, @JsonProperty("is
 	 * @param sources 사건에 묶인 출처. 비어 있으면 {@code [source]}로 본다
 	 */
 	public static AlertDetailResponse of(Alert alert, List<AlertSource> sources) {
+		return of(alert, sources, alert.isJoinable());
+	}
+
+	/**
+	 * @param joinable 새 수색 참여를 받는지. 사건에 묶인 경보는 대표 경보의 공개 상태까지 본 값이다(003 FR-018)
+	 */
+	public static AlertDetailResponse of(Alert alert, List<AlertSource> sources, boolean joinable) {
 		MissingPerson person = alert.getMissingPerson();
 		List<String> names = AlertSummaryResponse.sourceNames(alert, sources);
 		return new AlertDetailResponse(alert.getId(), alert.getSource().name(),
 				alert.getSource() == AlertSource.TEST, sourceLabel(alert.getSource(), names), names,
-				alert.getCoordPrecision().name(), alert.isJoinable(), alert.getStatus().name(), alert.getRegionName(),
+				alert.getCoordPrecision().name(), joinable, alert.getStatus().name(), alert.getRegionName(),
 				alert.getLastSeenAddr(), AlertSummaryResponse.toDouble(alert.getLastSeenLat()),
 				AlertSummaryResponse.toDouble(alert.getLastSeenLng()), alert.getRawMessage(),
 				TimeConfig.toKst(alert.getIssuedAt()), MissingPersonDetail.of(alert.getId(), person),
@@ -74,7 +81,7 @@ public record AlertDetailResponse(long alertId, String source, @JsonProperty("is
 	public record MissingPersonDetail(String nameMasked, String gender, Integer age, OffsetDateTime missingAt,
 			String photoUrl) {
 
-		static MissingPersonDetail of(long alertId, MissingPerson person) {
+		public static MissingPersonDetail of(long alertId, MissingPerson person) {
 			if (person == null) {
 				return null;
 			}
@@ -92,7 +99,7 @@ public record AlertDetailResponse(long alertId, String source, @JsonProperty("is
 	public record AppearanceDetail(String extractStatus, Integer heightCm, BodyType bodyType, Garment top,
 			Garment bottom, Garment shoes, String features) {
 
-		static AppearanceDetail of(Appearance appearance) {
+		public static AppearanceDetail of(Appearance appearance) {
 			if (appearance == null) {
 				return null;
 			}

@@ -2,6 +2,7 @@ package com.ondongne.alert.sync;
 
 import java.time.Clock;
 import java.time.OffsetDateTime;
+import java.util.List;
 
 import com.ondongne.alert.domain.Alert;
 import com.ondongne.alert.domain.AlertSource;
@@ -48,6 +49,12 @@ public class SourceStateService {
 	public SourceState get(AlertSource source) {
 		return this.repository.findById(source)
 			.orElseThrow(() -> new IllegalStateException("출처 상태 행이 없다: " + source));
+	}
+
+	/** 두 수집 출처의 상태를 {@code DISASTER_SMS}, {@code SAFE182} 순으로 준다(관제 화면). */
+	@Transactional(readOnly = true)
+	public List<SourceState> list() {
+		return List.of(get(AlertSource.DISASTER_SMS), get(AlertSource.SAFE182));
 	}
 
 	@Transactional(readOnly = true)

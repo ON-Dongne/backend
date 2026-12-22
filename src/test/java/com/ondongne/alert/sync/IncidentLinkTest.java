@@ -7,6 +7,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
 
+import com.ondongne.alert.application.AlertQueryService;
 import com.ondongne.alert.sync.infra.Safe182Client;
 import com.ondongne.alert.support.AlertCleanup;
 import com.ondongne.alert.support.FakeAppearanceExtractor;
@@ -66,6 +67,9 @@ class IncidentLinkTest extends SyncTestSupport {
 
 	@Autowired
 	FakeAppearanceExtractor extractor;
+
+	@Autowired
+	AlertQueryService alertQueryService;
 
 	private AlertCleanup cleanup;
 
@@ -188,7 +192,7 @@ class IncidentLinkTest extends SyncTestSupport {
 		assertThatThrownBy(() -> this.incidentLinker.linkByAdmin(safeId, smsId, ADMIN_ID))
 			.isInstanceOf(BusinessException.class);
 
-		this.incidentLinker.unlink(smsId);
+		this.incidentLinker.unlinkIncident(incidentId);
 
 		assertThat(incidentOf(safeId)).isNull();
 		assertThat(incidentOf(smsId)).isNull();
@@ -219,6 +223,69 @@ class IncidentLinkTest extends SyncTestSupport {
 				.isInstanceOf(BusinessException.class);
 		}
 		assertThat(incidentOf(first)).isNull();
+	}
+
+	@Test
+	@DisplayName("T060 대표(안전Dream)가 숨김이면 묶인 문자 경보도 새 참여만 막히고 상세는 보인다")
+	void linkedSmsFollowsHiddenRepresentative() throws Exception {
+		long smsId = insertSmsAlert("910061", "서울특별시 가상구", "가○○", "M", 79, this.today);
+		collectSafe182(Safe182Row.of("9500061", this.today));
+		long safeId = safe182AlertId("9500061");
+		assertThat(incidentOf(smsId)).isNotNull();
+		this.sessionId = insertActiveSearch(smsId, USER_ID);
+		assertThat(this.alertQueryService.isJoinable(smsId)).isTrue();
+
+		this.jdbc.update("UPDATE alerts SET visibility = 'HIDDEN_MISSING', miss_count = 2 WHERE alert_id = ?", safeId);
+
+		assertThat(this.alertQueryService.isJoinable(smsId)).isFalse();
+		assertThat(this.alertQueryService.isActive(smsId)).isTrue();
+		assertThat(this.alertQueryService.isCitizenVisible(smsId)).isTrue();
+		this.mockMvc.perform(get("/api/alerts/" + smsId))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.joinable").value(false));
+		assertThat(searchStatus(this.sessionId)).isEqualTo("ACTIVE");
+		assertThat(countTrackPoints(this.sessionId)).isEqualTo(1);
+	}
+
+	@Test
+	@DisplayName("T060 대표가 해제되면 묶인 문자 경보는 자기 visibility로 돌아간다")
+	void linkedSmsUsesOwnVisibilityAfterRepresentativeReleased() throws Exception {
+		long smsId = insertSmsAlert("910071", "서울특별시 가상구", "가○○", "M", 79, this.today);
+		collectSafe182(Safe182Row.of("9500071", this.today));
+		long safeId = safe182AlertId("9500071");
+		this.jdbc.update("UPDATE alerts SET visibility = 'HIDDEN_MISSING', miss_count = 2 WHERE alert_id = ?", safeId);
+		assertThat(this.alertQueryService.isJoinable(smsId)).isFalse();
+
+		this.jdbc.update("UPDATE alerts SET status = 'RELEASED', released_at = now() WHERE alert_id = ?", safeId);
+
+		assertThat(this.alertQueryService.isJoinable(smsId)).isTrue();
+		this.mockMvc.perform(get("/api/alerts/" + smsId))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.joinable").value(true));
+		this.mockMvc.perform(get("/api/alerts"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$[*].alertId", hasItem((int) smsId)));
+	}
+
+	@Test
+	@DisplayName("T060 연결을 풀면 묶였던 문자 경보는 자기 visibility로 돌아가고, 검증 전 문자 경보는 대표가 공개여도 보이지 않는다")
+	void unlinkRestoresOwnVisibilityAndPendingStaysHidden() throws Exception {
+		long smsId = insertSmsAlert("910081", "서울특별시 가상구", "가○○", "M", 79, this.today);
+		collectSafe182(Safe182Row.of("9500081", this.today));
+		long safeId = safe182AlertId("9500081");
+		Long incidentId = incidentOf(smsId);
+		this.jdbc.update("UPDATE alerts SET visibility = 'HIDDEN_EXPIRED' WHERE alert_id = ?", safeId);
+		assertThat(this.alertQueryService.isJoinable(smsId)).isFalse();
+
+		this.incidentLinker.unlinkIncident(incidentId);
+		assertThat(this.alertQueryService.isJoinable(smsId)).isTrue();
+
+		this.jdbc.update("UPDATE alerts SET visibility = 'PUBLIC' WHERE alert_id = ?", safeId);
+		this.jdbc.update("UPDATE alerts SET visibility = 'PENDING_REVIEW' WHERE alert_id = ?", smsId);
+		this.incidentLinker.linkByAdmin(safeId, smsId, ADMIN_ID);
+		assertThat(this.alertQueryService.isCitizenVisible(smsId)).isFalse();
+		assertThat(this.alertQueryService.isJoinable(smsId)).isFalse();
+		this.mockMvc.perform(get("/api/alerts/" + smsId)).andExpect(status().isNotFound());
 	}
 
 	private void collectSafe182(Safe182Row... rows) {
