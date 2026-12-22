@@ -4,19 +4,25 @@ import java.math.BigDecimal;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import com.ondongne.alert.application.AlertQueryService;
+import com.ondongne.alert.application.LastSeenPlaceFilledEvent;
 import com.ondongne.alert.application.AlertQueryService.Location;
 import com.ondongne.alert.api.dto.AlertSummaryResponse;
 import com.ondongne.alert.domain.Alert;
 import com.ondongne.alert.domain.CoordPrecision;
+import com.ondongne.alert.domain.ExtractedAppearance;
 import com.ondongne.alert.infra.AlertRepository;
 import com.ondongne.alert.infra.AppearanceRepository;
 import com.ondongne.alert.infra.MissingPersonRepository;
+import com.ondongne.alert.sync.infra.DisasterSmsClient.DisasterSmsMessage;
 import com.ondongne.alert.sync.infra.KakaoGeocoder;
 import com.ondongne.alert.sync.infra.PhotoFetcher;
 import com.ondongne.alert.sync.infra.Safe182Client;
@@ -34,10 +40,14 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.client.ExpectedCount.never;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.anything;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
@@ -114,6 +124,9 @@ class GeocodeFallbackTest extends SyncTestSupport {
 
 	@Autowired
 	FakeAppearanceExtractor extractor;
+
+	@MockitoSpyBean
+	PlaceGeocodeRefiner refiner;
 
 	private AlertCleanup cleanup;
 
@@ -240,6 +253,108 @@ class GeocodeFallbackTest extends SyncTestSupport {
 		collector.collect();
 		assertThat(precision(alertId)).isEqualTo("EXACT");
 		sources.verify();
+	}
+
+	@Test
+	@DisplayName("문자 경보가 발송 지역으로 REGION이 된 뒤 착의 추출이 장소를 채우면, 그 장소로 다시 찾으라고 한 번 알린다")
+	void smsPlaceFilledTriggersRefine() {
+		this.extractor.behave((raw) -> Optional.of(new ExtractedAppearance(null, null, "회색 점퍼", null, null, null,
+				PLACE, null, null, null)));
+		MockSources sources = mockSources();
+		respondJson(sources.kakaoLocal(), FOUND_REGION);
+
+		upserter(sources).upsertDisasterSms(sms("930001"), true);
+		long alertId = smsAlertId("930001");
+		assertThat(precision(alertId)).isEqualTo("REGION");
+
+		verify(this.refiner, timeout(5000)).onPlaceFilled(new LastSeenPlaceFilledEvent(alertId, PLACE));
+		awaitExtraction(alertId);
+		sources.verify();
+	}
+
+	@Test
+	@DisplayName("장소로 찾으면 REGION을 EXACT로 바꾸고, 못 찾으면 REGION을 그대로 둔다. 지역으로는 다시 찾지 않는다")
+	void refineRegionWithPlace() {
+		MockSources sources = mockSources();
+		respondJson(sources.kakaoLocal(), FOUND_REGION);
+		respondJson(sources.kakaoLocal(), FOUND_REGION);
+		CollectedAlertUpserter upserter = upserter(sources);
+		upserter.upsertDisasterSms(sms("930002"), true);
+		upserter.upsertDisasterSms(sms("930003"), true);
+		long found = smsAlertId("930002");
+		long notFound = smsAlertId("930003");
+		awaitExtraction(found);
+		awaitExtraction(notFound);
+		sources.verify();
+
+		MockSources refine = mockSources();
+		respondJson(refine.kakaoLocal(), FOUND);
+		respondJson(refine.kakaoLocal(), EMPTY);
+		PlaceGeocodeRefiner refiner = refiner(refine);
+
+		refiner.onPlaceFilled(new LastSeenPlaceFilledEvent(found, PLACE));
+		refiner.onPlaceFilled(new LastSeenPlaceFilledEvent(notFound, PLACE));
+
+		Map<String, Object> exact = this.jdbc
+			.queryForMap("SELECT coord_precision, last_seen_lat, last_seen_lng FROM alerts WHERE alert_id = ?", found);
+		assertThat(exact.get("coord_precision")).isEqualTo("EXACT");
+		assertThat((BigDecimal) exact.get("last_seen_lat")).isEqualByComparingTo("37.566654");
+		assertThat((BigDecimal) exact.get("last_seen_lng")).isEqualByComparingTo("126.978123");
+		Map<String, Object> kept = this.jdbc
+			.queryForMap("SELECT coord_precision, last_seen_lat FROM alerts WHERE alert_id = ?", notFound);
+		assertThat(kept.get("coord_precision")).isEqualTo("REGION");
+		assertThat((BigDecimal) kept.get("last_seen_lat")).isEqualByComparingTo("37.5");
+		// 두 번째 경보도 장소 검색 한 번뿐이다(지역 검색 응답을 두지 않았다)
+		refine.verify();
+	}
+
+	@Test
+	@DisplayName("그 사이 해제된 경보는 장소로 찾아도 바꾸지 않는다")
+	void refineSkipsReleased() {
+		MockSources sources = mockSources();
+		respondJson(sources.kakaoLocal(), FOUND_REGION);
+		upserter(sources).upsertDisasterSms(sms("930004"), true);
+		long released = smsAlertId("930004");
+		awaitExtraction(released);
+		this.jdbc.update("UPDATE alerts SET status = 'RELEASED', released_at = now() WHERE alert_id = ?", released);
+
+		MockSources refine = mockSources();
+		respondJson(refine.kakaoLocal(), FOUND);
+		refiner(refine).onPlaceFilled(new LastSeenPlaceFilledEvent(released, PLACE));
+
+		Map<String, Object> row = this.jdbc
+			.queryForMap("SELECT coord_precision, last_seen_lat FROM alerts WHERE alert_id = ?", released);
+		assertThat(row.get("coord_precision")).isEqualTo("REGION");
+		assertThat((BigDecimal) row.get("last_seen_lat")).isEqualByComparingTo("37.5");
+		refine.verify();
+	}
+
+	private DisasterSmsMessage sms(String sn) {
+		return new DisasterSmsMessage(sn, "[가상경찰서] " + PLACE + " 부근에서 배회 중인 79세 남성을 찾습니다. 회색 점퍼.", REGION,
+				OffsetDateTime.now(this.clock));
+	}
+
+	private long smsAlertId(String msgSn) {
+		return this.jdbc.queryForObject("SELECT alert_id FROM alerts WHERE source = 'DISASTER_SMS' AND msg_sn = ?",
+				Long.class, msgSn);
+	}
+
+	private void awaitExtraction(long alertId) {
+		await().atMost(Duration.ofSeconds(5))
+			.until(() -> !"PENDING".equals(this.jdbc.queryForObject("""
+					SELECT ap.extract_status FROM appearances ap JOIN missing_persons p USING (person_id)
+					WHERE p.alert_id = ?""", String.class, alertId)));
+	}
+
+	private CollectedAlertUpserter upserter(MockSources sources) {
+		return new CollectedAlertUpserter(this.alertRepository, this.missingPersonRepository,
+				this.appearanceRepository, this.photoFetcher, this.events, this.incidentLinker,
+				geocoder(sources, "test-kakao-key"), this.transactionManager, this.clock);
+	}
+
+	private PlaceGeocodeRefiner refiner(MockSources sources) {
+		return new PlaceGeocodeRefiner(geocoder(sources, "test-kakao-key"), this.alertRepository,
+				this.transactionManager);
 	}
 
 	private KakaoGeocoder geocoder(MockSources sources, String key) {

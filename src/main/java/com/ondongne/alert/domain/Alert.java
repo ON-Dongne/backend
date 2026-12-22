@@ -174,12 +174,15 @@ public class Alert {
 
 	/**
 	 * 장소가 비어 있을 때만 착의 추출이 원문에서 찾은 장소를 넣는다(contracts/appearance-extraction-delta.md 3절). 좌표는
-	 * 바꾸지 않는다. 200자를 넘으면 넣지 않는다.
+	 * 바꾸지 않는다(대략 위치면 {@code PlaceGeocodeRefiner}가 따로 다시 찾는다). 200자를 넘으면 넣지 않는다.
+	 * @return 장소를 넣었는지
 	 */
-	public void fillLastSeenAddr(String place) {
+	public boolean fillLastSeenAddr(String place) {
 		if (this.lastSeenAddr == null && place != null && !place.isBlank() && place.strip().length() <= 200) {
 			this.lastSeenAddr = place.strip();
+			return true;
 		}
+		return false;
 	}
 
 	/** 사건에 묶는다(FR-019). 수색 기록은 경보 번호에 걸려 있어 그대로다. */
