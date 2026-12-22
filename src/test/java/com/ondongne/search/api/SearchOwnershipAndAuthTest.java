@@ -87,7 +87,7 @@ class SearchOwnershipAndAuthTest extends PostgresTestBase {
 	}
 
 	@Test
-	@DisplayName("다른 시민은 타인의 수색 세션 조회·위치 전송에서 403 FORBIDDEN을 받고 /active는 204다")
+	@DisplayName("다른 시민은 타인의 수색 세션 조회, 위치 전송, 종료에서 403 FORBIDDEN을 받고 /active는 204, 마이 목록은 격리된다")
 	void otherCitizenIsForbiddenFromForeignSession() throws Exception {
 		String citizen1Token = demoCitizenToken(1);
 		String citizen2Token = demoCitizenToken(2);
@@ -116,13 +116,36 @@ class SearchOwnershipAndAuthTest extends PostgresTestBase {
 			.andExpect(status().isForbidden())
 			.andExpect(jsonPath("$.code").value("FORBIDDEN"));
 
+		this.mockMvc
+			.perform(patch("/api/searches/" + sessionId + "/finish")
+				.header("Authorization", "Bearer " + citizen2Token)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{}"))
+			.andExpect(status().isForbidden())
+			.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+		this.mockMvc.perform(get("/api/users/me/searches").header("Authorization", "Bearer " + citizen2Token))
+			.andExpect(status().isOk())
+			.andExpect(header().string("Cache-Control", containsString("no-store")))
+			.andExpect(jsonPath("$.totalCompletedCount").value(0))
+			.andExpect(jsonPath("$.totalDistanceM").value(0))
+			.andExpect(jsonPath("$.items.length()").value(0));
+
+		this.mockMvc.perform(get("/api/users/me/searches").header("Authorization", "Bearer " + citizen1Token))
+			.andExpect(status().isOk())
+			.andExpect(header().string("Cache-Control", containsString("no-store")))
+			.andExpect(jsonPath("$.totalCompletedCount").value(0))
+			.andExpect(jsonPath("$.items.length()").value(1))
+			.andExpect(jsonPath("$.items[0].sessionId").value(sessionId))
+			.andExpect(jsonPath("$.items[0].displayStatus").value("ACTIVE"));
+
 		this.mockMvc.perform(get("/api/searches/999999").header("Authorization", "Bearer " + citizen1Token))
 			.andExpect(status().isNotFound())
 			.andExpect(jsonPath("$.code").value("SESSION_NOT_FOUND"));
 	}
 
 	@Test
-	@DisplayName("0 이하 경보·세션 번호는 로그인한 시민에게도 400 INVALID_INPUT으로 거부된다")
+	@DisplayName("0 이하 경보, 세션 번호는 로그인한 시민에게도 400 INVALID_INPUT으로 거부된다")
 	void nonPositivePathIdIsBadRequest() throws Exception {
 		String citizenToken = demoCitizenToken(1);
 
@@ -131,6 +154,13 @@ class SearchOwnershipAndAuthTest extends PostgresTestBase {
 			.andExpect(jsonPath("$.code").value("INVALID_INPUT"));
 
 		this.mockMvc.perform(get("/api/searches/0").header("Authorization", "Bearer " + citizenToken))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("INVALID_INPUT"));
+
+		this.mockMvc
+			.perform(patch("/api/searches/0/finish").header("Authorization", "Bearer " + citizenToken)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{}"))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("INVALID_INPUT"));
 	}

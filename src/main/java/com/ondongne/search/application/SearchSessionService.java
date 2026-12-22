@@ -1,7 +1,9 @@
 package com.ondongne.search.application;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -13,6 +15,9 @@ import com.ondongne.alert.application.AlertQueryService;
 import com.ondongne.common.config.TimeConfig;
 import com.ondongne.common.error.BusinessException;
 import com.ondongne.common.error.ErrorCode;
+import com.ondongne.search.api.dto.FinishSearchResponse;
+import com.ondongne.search.api.dto.MySearchItemResponse;
+import com.ondongne.search.api.dto.MySearchesResponse;
 import com.ondongne.search.api.dto.SearchSessionResponse;
 import com.ondongne.search.api.dto.SegmentPointResponse;
 import com.ondongne.search.api.dto.TrackBatchResponse;
@@ -76,14 +81,14 @@ public class SearchSessionService {
 				SearchSessionStatus.ACTIVE);
 		if (preExisting.isPresent() && !this.alertQueryService.isActive(preExisting.get().getAlertId())) {
 			long staleAlertId = preExisting.get().getAlertId();
-			this.searchPurgeService.purgeByAlertId(staleAlertId);
+			purgeIfOfficiallyReleased(staleAlertId);
 			if (staleAlertId == alertId) {
 				throw new BusinessException(ErrorCode.ALERT_NOT_FOUND);
 			}
 		}
 
 		if (!this.alertQueryService.isActive(alertId)) {
-			this.searchPurgeService.purgeByAlertId(alertId);
+			purgeIfOfficiallyReleased(alertId);
 			throw new BusinessException(ErrorCode.ALERT_NOT_FOUND);
 		}
 
@@ -133,7 +138,7 @@ public class SearchSessionService {
 		}
 		SearchSession active = activeOpt.get();
 		if (!this.alertQueryService.isActive(active.getAlertId())) {
-			this.searchPurgeService.purgeByAlertId(active.getAlertId());
+			purgeIfOfficiallyReleased(active.getAlertId());
 			return Optional.empty();
 		}
 		EvaluationResult eval = evaluateSession(active.getId());
@@ -158,7 +163,7 @@ public class SearchSessionService {
 			return this.transactionTemplate.execute((status) -> doAppendTracks(userId, sessionId, points));
 		}
 		catch (LateReleaseDetectedException ex) {
-			this.searchPurgeService.purgeByAlertId(ex.alertId());
+			purgeIfOfficiallyReleased(ex.alertId());
 			throw new BusinessException(ErrorCode.ALERT_RELEASED);
 		}
 	}
@@ -179,6 +184,136 @@ public class SearchSessionService {
 			throw new BusinessException(ErrorCode.SESSION_ENDED);
 		}
 
+		IngestOutcome outcome = ingestAndEvaluate(session, rawInputs);
+
+		int acceptedCount = 0;
+		int rejectedAccuracyCount = 0;
+		int rejectedSpeedCount = 0;
+		for (EvaluatedPoint point : outcome.evaluation().points()) {
+			if (!outcome.newlyAddedSeqs().contains(point.clientSeq())) {
+				continue;
+			}
+			if (point.filterStatus() == TrackFilterStatus.ACCEPTED) {
+				acceptedCount++;
+			}
+			else if (point.filterStatus() == TrackFilterStatus.REJECTED_ACCURACY) {
+				rejectedAccuracyCount++;
+			}
+			else if (point.filterStatus() == TrackFilterStatus.REJECTED_SPEED) {
+				rejectedSpeedCount++;
+			}
+		}
+
+		List<List<SegmentPointResponse>> segments = outcome.evaluation()
+			.segments()
+			.stream()
+			.map((seg) -> seg.stream().map(SegmentPointResponse::from).toList())
+			.toList();
+
+		BatchSummary batch = new BatchSummary(rawInputs.size(), acceptedCount, outcome.duplicateCount(),
+				rejectedAccuracyCount, rejectedSpeedCount);
+		return new TrackBatchResponse(session.getId(), session.getStatus().name(), outcome.evaluation().distanceM(),
+				outcome.evaluation().validPointCount(), outcome.evaluation().lastClientSeq(), batch, segments);
+	}
+
+	/**
+	 * 잔여 위치 묶음을 한 트랜잭션에 반영한 뒤 세션을 종료한다 (FR-019, FR-020).
+	 */
+	public FinishSearchResponse finishSession(long userId, long sessionId, List<TrackPointInput> rawInputs) {
+		List<TrackPointInput> points = (rawInputs == null) ? List.of() : rawInputs;
+		requireOwnedSessionPrecheck(userId, sessionId, true);
+		try {
+			return this.transactionTemplate.execute((status) -> doFinishSession(userId, sessionId, points));
+		}
+		catch (LateReleaseDetectedException ex) {
+			purgeIfOfficiallyReleased(ex.alertId());
+			throw new BusinessException(ErrorCode.ALERT_RELEASED);
+		}
+	}
+
+	private FinishSearchResponse doFinishSession(long userId, long sessionId, List<TrackPointInput> points) {
+		SearchSession session = this.searchSessionRepository.findByIdForUpdate(sessionId)
+			.orElseThrow(() -> new BusinessException(ErrorCode.SESSION_NOT_FOUND));
+		if (!session.getUserId().equals(userId)) {
+			throw new BusinessException(ErrorCode.FORBIDDEN);
+		}
+		if (session.getStatus() == SearchSessionStatus.PURGED) {
+			throw new BusinessException(ErrorCode.ALERT_RELEASED);
+		}
+		if (!this.alertQueryService.isActive(session.getAlertId())) {
+			throw new LateReleaseDetectedException(session.getAlertId());
+		}
+		if (session.getStatus() == SearchSessionStatus.COMPLETED) {
+			if (points.isEmpty()) {
+				return FinishSearchResponse.of(session);
+			}
+			Set<Integer> requestedSeqs = new HashSet<>();
+			for (TrackPointInput input : points) {
+				requestedSeqs.add(input.clientSeq());
+			}
+			Set<Integer> existingSeqs = this.trackPointRepository.findExistingClientSeqs(sessionId, requestedSeqs);
+			if (existingSeqs.containsAll(requestedSeqs)) {
+				return FinishSearchResponse.of(session);
+			}
+			throw new BusinessException(ErrorCode.SESSION_ENDED);
+		}
+
+		if (!points.isEmpty()) {
+			ingestAndEvaluate(session, points);
+		}
+		session.complete(nowKst());
+		return FinishSearchResponse.of(session);
+	}
+
+	/**
+	 * 마이 화면 누적 통계와 수색 기록 목록을 반환한다. 해제된 경보의 비파기 세션은 먼저 자가 정리한다 (FR-023, FR-024).
+	 */
+	public MySearchesResponse getMySearches(long userId) {
+		List<SearchSession> sessions = this.searchSessionRepository.findByUserIdOrderByStartedAtDesc(userId);
+		Set<Long> alertIdsToCheck = new LinkedHashSet<>();
+		for (SearchSession session : sessions) {
+			if (session.getStatus() != SearchSessionStatus.PURGED) {
+				alertIdsToCheck.add(session.getAlertId());
+			}
+		}
+
+		boolean purgedAny = false;
+		for (Long alertId : alertIdsToCheck) {
+			if (this.alertQueryService.isReleased(alertId)) {
+				this.searchPurgeService.purgeByAlertId(alertId);
+				purgedAny = true;
+			}
+		}
+		if (purgedAny) {
+			sessions = this.searchSessionRepository.findByUserIdOrderByStartedAtDesc(userId);
+		}
+
+		OffsetDateTime now = nowKst();
+		int totalCompletedCount = 0;
+		long totalDistanceM = 0L;
+		List<MySearchItemResponse> items = new ArrayList<>(sessions.size());
+		for (SearchSession session : sessions) {
+			SearchSessionStatus status = session.getStatus();
+			OffsetDateTime startedAt = TimeConfig.toKst(session.getStartedAt());
+			OffsetDateTime endedAt = (status == SearchSessionStatus.ACTIVE) ? null
+					: TimeConfig.toKst(session.getEndedAt());
+			OffsetDateTime durationEnd = (endedAt != null) ? endedAt : now;
+			long durationSeconds = Math.max(0L, Duration.between(startedAt, durationEnd).getSeconds());
+			Long alertId = (status == SearchSessionStatus.PURGED) ? null : session.getAlertId();
+			int distanceM = session.getDistanceM();
+
+			if (status == SearchSessionStatus.COMPLETED || status == SearchSessionStatus.PURGED) {
+				totalCompletedCount++;
+				totalDistanceM += distanceM;
+			}
+			items.add(new MySearchItemResponse(session.getId(), status.name(), alertId, startedAt, endedAt,
+					durationSeconds, distanceM));
+		}
+		return new MySearchesResponse(totalCompletedCount, totalDistanceM, items);
+	}
+
+	private IngestOutcome ingestAndEvaluate(SearchSession session, List<TrackPointInput> rawInputs) {
+		long sessionId = session.getId();
 		List<TrackPointInput> deduped = new ArrayList<>();
 		Set<Integer> seenInRequest = new HashSet<>();
 		for (TrackPointInput input : rawInputs) {
@@ -205,37 +340,14 @@ public class SearchSessionService {
 		EvaluationResult eval = this.trackEvaluator.evaluate(allRaw);
 		this.trackPointRepository.updateEvaluations(eval.points());
 		session.updateEvaluation(eval.distanceM(), eval.validPointCount());
-
-		int acceptedCount = 0;
-		int rejectedAccuracyCount = 0;
-		int rejectedSpeedCount = 0;
-		for (EvaluatedPoint point : eval.points()) {
-			if (!newlyAddedSeqs.contains(point.clientSeq())) {
-				continue;
-			}
-			if (point.filterStatus() == TrackFilterStatus.ACCEPTED) {
-				acceptedCount++;
-			}
-			else if (point.filterStatus() == TrackFilterStatus.REJECTED_ACCURACY) {
-				rejectedAccuracyCount++;
-			}
-			else if (point.filterStatus() == TrackFilterStatus.REJECTED_SPEED) {
-				rejectedSpeedCount++;
-			}
-		}
-
-		List<List<SegmentPointResponse>> segments = eval.segments()
-			.stream()
-			.map((seg) -> seg.stream().map(SegmentPointResponse::from).toList())
-			.toList();
-
-		BatchSummary batch = new BatchSummary(rawInputs.size(), acceptedCount, duplicateCount, rejectedAccuracyCount,
-				rejectedSpeedCount);
-		return new TrackBatchResponse(session.getId(), session.getStatus().name(), eval.distanceM(),
-				eval.validPointCount(), eval.lastClientSeq(), batch, segments);
+		return new IngestOutcome(eval, newlyAddedSeqs, duplicateCount);
 	}
 
 	private SearchSession requireOwnedSessionPrecheck(long userId, long sessionId) {
+		return requireOwnedSessionPrecheck(userId, sessionId, false);
+	}
+
+	private SearchSession requireOwnedSessionPrecheck(long userId, long sessionId, boolean allowCompleted) {
 		SearchSession session = this.searchSessionRepository.findById(sessionId)
 			.orElseThrow(() -> new BusinessException(ErrorCode.SESSION_NOT_FOUND));
 		if (!session.getUserId().equals(userId)) {
@@ -245,13 +357,22 @@ public class SearchSessionService {
 			throw new BusinessException(ErrorCode.ALERT_RELEASED);
 		}
 		if (!this.alertQueryService.isActive(session.getAlertId())) {
-			this.searchPurgeService.purgeByAlertId(session.getAlertId());
+			purgeIfOfficiallyReleased(session.getAlertId());
 			throw new BusinessException(ErrorCode.ALERT_RELEASED);
 		}
-		if (session.getStatus() == SearchSessionStatus.COMPLETED) {
+		if (!allowCompleted && session.getStatus() == SearchSessionStatus.COMPLETED) {
 			throw new BusinessException(ErrorCode.SESSION_ENDED);
 		}
 		return session;
+	}
+
+	/**
+	 * 영구 파기는 공식 해제({@code RELEASED}) 상태일 때만 실행해 조회 실패나 미검출로 기록을 지우지 않는다 (헌법 V).
+	 */
+	private void purgeIfOfficiallyReleased(long alertId) {
+		if (this.alertQueryService.isReleased(alertId)) {
+			this.searchPurgeService.purgeByAlertId(alertId);
+		}
 	}
 
 	private EvaluationResult evaluateSession(long sessionId) {
@@ -260,7 +381,10 @@ public class SearchSessionService {
 	}
 
 	private OffsetDateTime nowKst() {
-		return OffsetDateTime.now(this.clock).atZoneSameInstant(TimeConfig.KST).toOffsetDateTime();
+		return OffsetDateTime.now(this.clock)
+			.atZoneSameInstant(TimeConfig.KST)
+			.toOffsetDateTime()
+			.truncatedTo(ChronoUnit.MICROS);
 	}
 
 	private static EvaluationResult emptyEvaluation() {
@@ -268,6 +392,10 @@ public class SearchSessionService {
 	}
 
 	public record StartResult(SearchSessionResponse body, boolean created) {
+
+	}
+
+	private record IngestOutcome(EvaluationResult evaluation, Set<Integer> newlyAddedSeqs, int duplicateCount) {
 
 	}
 

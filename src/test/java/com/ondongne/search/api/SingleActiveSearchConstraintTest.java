@@ -32,8 +32,11 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -151,6 +154,133 @@ class SingleActiveSearchConstraintTest extends PostgresTestBase {
 			assertThat(startConcurrently(token, this.primaryAlertId, this.secondAlertId)).containsExactly(201, 409);
 			assertThat(activeSessionCount(userId)).isEqualTo(1);
 		}
+	}
+
+	@Test
+	@DisplayName("종료 시 잔여 위치를 원자 반영하고, 종료 후 추가 전송과 원경로 조회는 409 SESSION_ENDED, 재시도는 기존 순번만 200 멱등 반환한다")
+	void finishAtomicallyMergesTracksEnforcesEndedAndSupportsIdempotentRetry() throws Exception {
+		JsonNode auth = demoCitizen(1);
+		String token = auth.get("accessToken").asText();
+
+		MvcResult created = this.mockMvc
+			.perform(post("/api/alerts/" + this.primaryAlertId + "/searches").header("Authorization", "Bearer " + token))
+			.andExpect(status().isCreated())
+			.andReturn();
+		long sessionId = this.jsonMapper.readTree(created.getResponse().getContentAsString()).get("sessionId").asLong();
+
+		this.mockMvc
+			.perform(post("/api/searches/" + sessionId + "/tracks").header("Authorization", "Bearer " + token)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "points": [
+						    { "clientSeq": 1, "lat": 37.500000, "lng": 127.036000, "accuracyM": 10.0, "recordedAt": "2026-12-21T14:20:00+09:00" }
+						  ]
+						}
+						"""))
+			.andExpect(status().isOk());
+
+		// 잔여 위치(clientSeq 1 중복 + clientSeq 2 신규)를 종료와 함께 원자 반영
+		MvcResult finished = this.mockMvc
+			.perform(patch("/api/searches/" + sessionId + "/finish").header("Authorization", "Bearer " + token)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "points": [
+						    { "clientSeq": 1, "lat": 37.500000, "lng": 127.036000, "accuracyM": 10.0, "recordedAt": "2026-12-21T14:20:00+09:00" },
+						    { "clientSeq": 2, "lat": 37.500400, "lng": 127.036000, "accuracyM": 10.0, "recordedAt": "2026-12-21T14:20:10+09:00" }
+						  ]
+						}
+						"""))
+			.andExpect(status().isOk())
+			.andExpect(header().string("Cache-Control", containsString("no-store")))
+			.andExpect(jsonPath("$.sessionId").value(sessionId))
+			.andExpect(jsonPath("$.alertId").value(this.primaryAlertId))
+			.andExpect(jsonPath("$.status").value("COMPLETED"))
+			.andExpect(jsonPath("$.endedAt").exists())
+			.andExpect(jsonPath("$.durationSeconds").isNumber())
+			.andExpect(jsonPath("$.distanceM").value(44))
+			.andExpect(jsonPath("$.validPointCount").value(2))
+			.andExpect(jsonPath("$.segments").doesNotExist())
+			.andExpect(jsonPath("$.lat").doesNotExist())
+			.andExpect(jsonPath("$.lng").doesNotExist())
+			.andReturn();
+		String finishBody = finished.getResponse().getContentAsString();
+		JsonNode finishNode = this.jsonMapper.readTree(finishBody);
+		assertThat(finishBody).doesNotContain("37.500");
+		assertThat(finishBody).doesNotContain("127.036");
+
+		// 종료 후 위치 전송 및 단건 원경로 조회 차단
+		this.mockMvc
+			.perform(post("/api/searches/" + sessionId + "/tracks").header("Authorization", "Bearer " + token)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "points": [
+						    { "clientSeq": 3, "lat": 37.500800, "lng": 127.036000, "accuracyM": 10.0, "recordedAt": "2026-12-21T14:20:20+09:00" }
+						  ]
+						}
+						"""))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("SESSION_ENDED"));
+
+		this.mockMvc.perform(get("/api/searches/" + sessionId).header("Authorization", "Bearer " + token))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("SESSION_ENDED"));
+
+		this.mockMvc.perform(get("/api/searches/active").header("Authorization", "Bearer " + token))
+			.andExpect(status().isNoContent());
+
+		// 멱등 재시도: 본문 생략, 빈 points, 이미 저장된 clientSeq만 포함 -> 200 OK 동일 요약
+		this.mockMvc.perform(patch("/api/searches/" + sessionId + "/finish").header("Authorization", "Bearer " + token))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.sessionId").value(sessionId))
+			.andExpect(jsonPath("$.status").value("COMPLETED"))
+			.andExpect(jsonPath("$.distanceM").value(finishNode.get("distanceM").asInt()))
+			.andExpect(jsonPath("$.endedAt").value(finishNode.get("endedAt").asText()));
+
+		this.mockMvc
+			.perform(patch("/api/searches/" + sessionId + "/finish").header("Authorization", "Bearer " + token)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"points\":[]}"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.distanceM").value(finishNode.get("distanceM").asInt()));
+
+		this.mockMvc
+			.perform(patch("/api/searches/" + sessionId + "/finish").header("Authorization", "Bearer " + token)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "points": [
+						    { "clientSeq": 2, "lat": 37.500400, "lng": 127.036000, "accuracyM": 10.0, "recordedAt": "2026-12-21T14:20:10+09:00" }
+						  ]
+						}
+						"""))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.distanceM").value(finishNode.get("distanceM").asInt()));
+
+		// 미저장 새 clientSeq가 포함된 재시도 -> 409 SESSION_ENDED
+		this.mockMvc
+			.perform(patch("/api/searches/" + sessionId + "/finish").header("Authorization", "Bearer " + token)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "points": [
+						    { "clientSeq": 2, "lat": 37.500400, "lng": 127.036000, "accuracyM": 10.0, "recordedAt": "2026-12-21T14:20:10+09:00" },
+						    { "clientSeq": 3, "lat": 37.500800, "lng": 127.036000, "accuracyM": 10.0, "recordedAt": "2026-12-21T14:20:20+09:00" }
+						  ]
+						}
+						"""))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("SESSION_ENDED"));
+
+		// 종료 후 다른 활성 경보로 새 수색 시작 허용 (201 Created)
+		this.mockMvc
+			.perform(post("/api/alerts/" + this.secondAlertId + "/searches").header("Authorization", "Bearer " + token))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.alertId").value(this.secondAlertId))
+			.andExpect(jsonPath("$.status").value("ACTIVE"))
+			.andExpect(jsonPath("$.resumed").value(false));
 	}
 
 	/** 두 시작 요청을 같은 순간에 보내고 응답 상태를 오름차순으로 돌려준다. */
