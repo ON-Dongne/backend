@@ -16,6 +16,16 @@ ondongne:
     kakao:
       client-id: test-kakao-client-id
       client-secret: test-kakao-client-secret
+  # 자동 테스트에서는 수집기를 돌리지 않고, 개발 PC의 공공 키도 쓰지 않는다
+  sync:
+    enabled: false
+    disaster-sms:
+      service-key: ""
+    safe182:
+      esntl-id: ""
+      auth-key: ""
+    kakao-local:
+      rest-api-key: ""
 
 openai:
   api-key: ""

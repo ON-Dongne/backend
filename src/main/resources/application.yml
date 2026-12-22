@@ -46,6 +46,21 @@ ondongne:
       client-secret: ${KAKAO_CLIENT_SECRET:}
       token-uri: ${KAKAO_TOKEN_URI:https://kauth.kakao.com/oauth/token}
       user-info-uri: ${KAKAO_USER_INFO_URI:https://kapi.kakao.com/v2/user/me}
+  # 003 공공 실종경보 수집 (research 1-2, 1-3). 키가 비어 있으면 그 출처는 SKIPPED_NO_KEY로 기록하고 넘어간다
+  sync:
+    enabled: ${ONDONGNE_SYNC_ENABLED:true}
+    connect-timeout: 3s
+    read-timeout: 10s
+    disaster-sms:
+      interval: 2m
+      service-key: ${SAFETYDATA_SERVICE_KEY:}
+    safe182:
+      interval: 10m
+      esntl-id: ${SAFE182_ESNTL_ID:}
+      auth-key: ${SAFE182_AUTH_KEY:}
+    kakao-local:
+      read-timeout: 5s
+      rest-api-key: ${KAKAO_REST_API_KEY:}
 
 openai:
   api-key: ${OPENAI_API_KEY:}

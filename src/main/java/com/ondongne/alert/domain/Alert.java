@@ -13,10 +13,16 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.OneToOne;
 import jakarta.persistence.Table;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 /**
  * 경보 (data-model.md {@code alerts}). 실종자 행은 해제 뒤 파기되어 없을 수 있으므로 {@link #getMissingPerson()}은
  * {@code null}일 수 있다.
+ *
+ * <p>003 수집 경보는 좌표·장소를 모를 수 있어 {@link #getLastSeenLat()}, {@link #getLastSeenLng()},
+ * {@link #getLastSeenAddr()}가 {@code null}일 수 있다({@link CoordPrecision#NONE}). 공개 여부는 {@link #getStatus()}와
+ * 따로 {@link #getVisibility()}에 둔다.
  */
 @Entity
 @Table(name = "alerts")
@@ -41,13 +47,13 @@ public class Alert {
 	@Column(length = 100)
 	private String regionName;
 
-	@Column(nullable = false, length = 200)
+	@Column(length = 200)
 	private String lastSeenAddr;
 
-	@Column(nullable = false, precision = 9, scale = 6)
+	@Column(precision = 9, scale = 6)
 	private BigDecimal lastSeenLat;
 
-	@Column(nullable = false, precision = 9, scale = 6)
+	@Column(precision = 9, scale = 6)
 	private BigDecimal lastSeenLng;
 
 	@Column(nullable = false, columnDefinition = "text")
@@ -61,6 +67,36 @@ public class Alert {
 	/** 발령한 관리자 사용자 ID. auth 도메인에 외래 키를 걸지 않는다. */
 	private Long issuedBy;
 
+	/** 긴급재난문자 일련번호. {@code (source, msg_sn)} 유일. */
+	@Column(length = 50)
+	private String msgSn;
+
+	/** 안전Dream 실종자 번호. {@code (source, safe182_id)} 유일. */
+	@Column(name = "safe182_id", length = 50)
+	private String safe182Id;
+
+	@Enumerated(EnumType.STRING)
+	@Column(nullable = false, length = 20)
+	private AlertVisibility visibility;
+
+	@Enumerated(EnumType.STRING)
+	@Column(nullable = false, length = 10)
+	private CoordPrecision coordPrecision;
+
+	/** 안전Dream 정상 조회에서 연속으로 빠진 횟수. TEST·DISASTER_SMS는 늘 0. */
+	@JdbcTypeCode(SqlTypes.SMALLINT)
+	@Column(nullable = false)
+	private int missCount;
+
+	/** 출처 응답에서 마지막으로 확인한 시각. */
+	private OffsetDateTime lastSeenInSourceAt;
+
+	/** 출처가 준 표시 기한. 없으면 {@code null}. */
+	private OffsetDateTime expiresAt;
+
+	/** 연결된 사건. 없으면 단독 경보. */
+	private Long incidentId;
+
 	@OneToOne(mappedBy = "alert", fetch = FetchType.LAZY)
 	private MissingPerson missingPerson;
 
@@ -68,7 +104,8 @@ public class Alert {
 	}
 
 	private Alert(AlertSource source, boolean seed, String regionName, String lastSeenAddr, BigDecimal lastSeenLat,
-			BigDecimal lastSeenLng, String rawMessage, OffsetDateTime issuedAt, Long issuedBy) {
+			BigDecimal lastSeenLng, String rawMessage, OffsetDateTime issuedAt, Long issuedBy,
+			AlertVisibility visibility, CoordPrecision coordPrecision) {
 		this.source = source;
 		this.seed = seed;
 		this.status = AlertStatus.ACTIVE;
@@ -79,6 +116,9 @@ public class Alert {
 		this.rawMessage = rawMessage;
 		this.issuedAt = issuedAt;
 		this.issuedBy = issuedBy;
+		this.visibility = visibility;
+		this.coordPrecision = coordPrecision;
+		this.missCount = 0;
 	}
 
 	/**
@@ -87,7 +127,37 @@ public class Alert {
 	public static Alert issueTest(boolean seed, String regionName, String lastSeenAddr, BigDecimal lastSeenLat,
 			BigDecimal lastSeenLng, String rawMessage, OffsetDateTime issuedAt, Long issuedBy) {
 		return new Alert(AlertSource.TEST, seed, regionName, lastSeenAddr, lastSeenLat, lastSeenLng, rawMessage,
-				issuedAt, issuedBy);
+				issuedAt, issuedBy, AlertVisibility.PUBLIC, CoordPrecision.EXACT);
+	}
+
+	/**
+	 * 공공 출처에서 수집한 진행 중 경보를 만든다(003). 출처가 검증되지 않았으면 {@link AlertVisibility#PENDING_REVIEW},
+	 * 검증됐으면 {@link AlertVisibility#PUBLIC}이다(research 4절).
+	 * @param sourceKey 긴급재난문자는 일련번호, 안전Dream은 실종자 번호
+	 * @param location 좌표와 정확도. {@link CoordPrecision#NONE}이면 위도·경도가 {@code null}이다
+	 * @throws IllegalArgumentException TEST 출처, 빈 유일 키, 정확도와 좌표가 맞지 않을 때
+	 */
+	public static Alert collected(AlertSource source, String sourceKey, boolean sourceVerified, String regionName,
+			String lastSeenAddr, Coordinates location, String rawMessage, OffsetDateTime issuedAt,
+			OffsetDateTime seenInSourceAt, OffsetDateTime expiresAt) {
+		if (source == AlertSource.TEST) {
+			throw new IllegalArgumentException("수집 경보는 TEST 출처일 수 없다");
+		}
+		if (sourceKey == null || sourceKey.isBlank()) {
+			throw new IllegalArgumentException("수집 경보는 출처 유일 키가 있어야 한다");
+		}
+		Alert alert = new Alert(source, false, regionName, lastSeenAddr, location.lat(), location.lng(), rawMessage,
+				issuedAt, null, sourceVerified ? AlertVisibility.PUBLIC : AlertVisibility.PENDING_REVIEW,
+				location.precision());
+		if (source == AlertSource.DISASTER_SMS) {
+			alert.msgSn = sourceKey;
+		}
+		else {
+			alert.safe182Id = sourceKey;
+		}
+		alert.lastSeenInSourceAt = seenInSourceAt;
+		alert.expiresAt = expiresAt;
+		return alert;
 	}
 
 	/**
@@ -103,6 +173,16 @@ public class Alert {
 
 	public boolean isActive() {
 		return this.status == AlertStatus.ACTIVE;
+	}
+
+	/** 진행 중이고 시민 상세가 보이는 경보 (contracts/alerts-delta.md 3절 {@code isCitizenVisible}). */
+	public boolean isCitizenVisible() {
+		return isActive() && this.visibility.isCitizenVisible();
+	}
+
+	/** 진행 중이고 새 수색 참여를 받는 경보 (contracts/alerts-delta.md 3절 {@code isJoinable}). */
+	public boolean isJoinable() {
+		return isActive() && this.visibility.isJoinable();
 	}
 
 	void attachMissingPerson(MissingPerson missingPerson) {
@@ -159,6 +239,59 @@ public class Alert {
 
 	public MissingPerson getMissingPerson() {
 		return this.missingPerson;
+	}
+
+	public String getMsgSn() {
+		return this.msgSn;
+	}
+
+	public String getSafe182Id() {
+		return this.safe182Id;
+	}
+
+	public AlertVisibility getVisibility() {
+		return this.visibility;
+	}
+
+	public CoordPrecision getCoordPrecision() {
+		return this.coordPrecision;
+	}
+
+	public int getMissCount() {
+		return this.missCount;
+	}
+
+	public OffsetDateTime getLastSeenInSourceAt() {
+		return this.lastSeenInSourceAt;
+	}
+
+	public OffsetDateTime getExpiresAt() {
+		return this.expiresAt;
+	}
+
+	public Long getIncidentId() {
+		return this.incidentId;
+	}
+
+	/**
+	 * 목격지 좌표와 정확도. {@link CoordPrecision#NONE}이면 위도·경도가 모두 {@code null}이고, 그 밖에는 모두 있다.
+	 */
+	public record Coordinates(BigDecimal lat, BigDecimal lng, CoordPrecision precision) {
+
+		public Coordinates {
+			if (precision == null) {
+				throw new IllegalArgumentException("좌표 정확도가 없다");
+			}
+			boolean empty = (lat == null);
+			if (empty != (lng == null) || empty != (precision == CoordPrecision.NONE)) {
+				throw new IllegalArgumentException("좌표와 정확도가 맞지 않는다");
+			}
+		}
+
+		public static Coordinates none() {
+			return new Coordinates(null, null, CoordPrecision.NONE);
+		}
+
 	}
 
 }

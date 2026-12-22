@@ -1,5 +1,6 @@
 package com.ondongne.alert.api.dto;
 
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -14,28 +15,50 @@ import com.ondongne.alert.domain.MissingPerson;
 import com.ondongne.common.config.TimeConfig;
 
 /**
- * 홈 목록 항목 (contracts/alerts.md {@code GET /api/alerts} 응답). 진행 중 경보만 담는다.
+ * 홈 목록 항목 (contracts/alerts.md {@code GET /api/alerts} 응답, 003 contracts/alerts-delta.md 1절). 진행 중 공개 경보만
+ * 담는다.
  *
+ * @param source {@code TEST}, {@code DISASTER_SMS}, {@code SAFE182}
  * @param isTest data-model.md {@code alerts.source}가 {@code TEST}이면 {@code true}. 화면은 TEST 배지를 붙인다
+ * @param sources 사건에 묶인 출처 목록. 단독 경보는 {@code [source]}
+ * @param coordPrecision {@code EXACT}, {@code REGION}, {@code NONE}. {@code NONE}이면 좌표·장소가 {@code null}이다
  * @param distanceKm 소수 첫째 자리. 위치 없이 부르면 {@code null}
  * @param appearanceTags 미상이 아닌 상의·하의·신발·특징 최대 4개. 추출 중·실패면 빈 배열
  * @param extractStatus {@code PENDING}, {@code SUCCESS}, {@code FAILED}
  */
 public record AlertSummaryResponse(long alertId, String source, @JsonProperty("isTest") boolean isTest,
-		String status, String regionName, String lastSeenAddr, double lastSeenLat, double lastSeenLng,
-		OffsetDateTime issuedAt, Double distanceKm, MissingPersonSummary missingPerson, List<String> appearanceTags,
-		String extractStatus) {
+		List<String> sources, String coordPrecision, String status, String regionName, String lastSeenAddr,
+		Double lastSeenLat, Double lastSeenLng, OffsetDateTime issuedAt, Double distanceKm,
+		MissingPersonSummary missingPerson, List<String> appearanceTags, String extractStatus) {
 
 	static final int MAX_TAGS = 4;
 
+	/** 단독 경보. {@code sources}는 {@code [source]}다. */
 	public static AlertSummaryResponse of(Alert alert, Double distanceKm) {
+		return of(alert, distanceKm, List.of(alert.getSource()));
+	}
+
+	/**
+	 * @param sources 사건에 묶인 출처. 비어 있으면 {@code [source]}로 본다
+	 */
+	public static AlertSummaryResponse of(Alert alert, Double distanceKm, List<AlertSource> sources) {
 		MissingPerson person = alert.getMissingPerson();
 		Appearance appearance = (person != null) ? person.getAppearance() : null;
 		return new AlertSummaryResponse(alert.getId(), alert.getSource().name(),
-				alert.getSource() == AlertSource.TEST, alert.getStatus().name(), alert.getRegionName(),
-				alert.getLastSeenAddr(), alert.getLastSeenLat().doubleValue(), alert.getLastSeenLng().doubleValue(),
+				alert.getSource() == AlertSource.TEST, sourceNames(alert, sources), alert.getCoordPrecision().name(),
+				alert.getStatus().name(), alert.getRegionName(), alert.getLastSeenAddr(),
+				toDouble(alert.getLastSeenLat()), toDouble(alert.getLastSeenLng()),
 				TimeConfig.toKst(alert.getIssuedAt()), distanceKm, MissingPersonSummary.of(alert.getId(), person),
 				appearanceTags(appearance), (appearance != null) ? appearance.getExtractStatus().name() : null);
+	}
+
+	static List<String> sourceNames(Alert alert, List<AlertSource> sources) {
+		List<AlertSource> effective = (sources == null || sources.isEmpty()) ? List.of(alert.getSource()) : sources;
+		return effective.stream().map(AlertSource::name).toList();
+	}
+
+	static Double toDouble(BigDecimal value) {
+		return (value != null) ? value.doubleValue() : null;
 	}
 
 	/**
