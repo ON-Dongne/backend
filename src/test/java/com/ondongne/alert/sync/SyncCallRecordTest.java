@@ -218,7 +218,19 @@ class SyncCallRecordTest extends SyncTestSupport {
 				""", String.class);
 		assertThat(columns).noneMatch((c) -> c.contains("name") || c.contains("lat") || c.contains("lng")
 				|| c.contains("raw") || c.contains("message") || c.contains("addr") || c.contains("photo"));
-		String dump = rows.toString();
+		// 시각 열은 검사에서 뺀다. 실행 시각의 초가 37이면 "…:37.123"처럼 좌표 조각과 같은 글자가 생겨 우연히 실패한다(T063).
+		// 대신 두 열이 시각 값인지는 따로 본다.
+		for (Map<String, Object> row : rows) {
+			assertThat(row.get("started_at")).isInstanceOfAny(Timestamp.class, OffsetDateTime.class);
+			assertThat(row.get("finished_at")).isInstanceOfAny(Timestamp.class, OffsetDateTime.class);
+		}
+		String dump = rows.stream()
+			.map((row) -> row.entrySet()
+				.stream()
+				.filter((e) -> !"started_at".equals(e.getKey()) && !"finished_at".equals(e.getKey()))
+				.toList())
+			.toList()
+			.toString();
 		assertThat(dump).doesNotContain("가○○", "가상공원", "가상구", "찾습니다", "test-key", "37.", "126.");
 		sources.verify();
 	}
