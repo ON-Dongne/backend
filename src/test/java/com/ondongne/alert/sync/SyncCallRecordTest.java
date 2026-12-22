@@ -13,6 +13,7 @@ import java.util.Map;
 
 import com.ondongne.alert.domain.AlertSource;
 import com.ondongne.alert.domain.SourceState;
+import com.ondongne.alert.domain.SyncResult;
 import com.ondongne.alert.domain.UnverifiedReason;
 import com.ondongne.alert.domain.VerificationResult;
 import com.ondongne.alert.sync.infra.DisasterSmsClient;
@@ -39,6 +40,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.anything;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -176,6 +178,60 @@ class SyncCallRecordTest extends SyncTestSupport {
 			.containsExactly("HTTP_ERROR", "TIMEOUT", "PARSE_ERROR");
 		assertThat(newCalls().get(0).get("source_code")).isEqualTo("503");
 		sources.verify();
+	}
+
+	@Test
+	@DisplayName("하루 호출 한도 초과(게이트웨이 22를 정상·오류 상태로, HTTP 429)는 RATE_LIMITED이고 3회 연속이어도 SOURCE_DOWN이 아니다 (T064)")
+	void rateLimitIsRecordedApart() {
+		MockSources sources = mockSources();
+		String limit = gatewayXml("LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR", "22");
+		sources.disasterSms().expect(anything()).andRespond(withSuccess(limit, MediaType.TEXT_XML));
+		sources.disasterSms()
+			.expect(anything())
+			.andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE).contentType(MediaType.TEXT_XML).body(limit));
+		respondStatus(sources.disasterSms(), HttpStatus.TOO_MANY_REQUESTS);
+		DisasterSmsCollector collector = collector(sources, true);
+
+		collector.collect();
+		collector.collect();
+		collector.collect();
+
+		SourceState state = this.sourceStateService.get(AlertSource.DISASTER_SMS);
+		assertThat(state.getLastResult()).isEqualTo(SyncResult.RATE_LIMITED);
+		assertThat(state.getConsecutiveFailures()).isEqualTo(3);
+		assertThat(state.getUnverifiedReason()).isEqualTo(UnverifiedReason.NO_DATA_YET);
+		assertThat(newCalls()).extracting((row) -> row.get("result"))
+			.containsExactly("RATE_LIMITED", "RATE_LIMITED", "RATE_LIMITED");
+		assertThat(newCalls()).extracting((row) -> row.get("source_code")).containsExactly("22", "22", "429");
+		sources.verify();
+	}
+
+	@Test
+	@DisplayName("게이트웨이의 다른 XML 오류는 HTTP_ERROR와 그 코드로 남고, 오류 상태의 다른 XML 오류는 HTTP 상태로 남는다 (T064)")
+	void otherGatewayErrorsStayHttpError() {
+		MockSources sources = mockSources();
+		String expired = gatewayXml("DEADLINE_HAS_EXPIRED_ERROR", "31");
+		sources.disasterSms().expect(anything()).andRespond(withSuccess(expired, MediaType.TEXT_XML));
+		sources.disasterSms()
+			.expect(anything())
+			.andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.TEXT_XML).body(expired));
+		DisasterSmsCollector collector = collector(sources, true);
+
+		collector.collect();
+		collector.collect();
+
+		assertThat(newCalls()).extracting((row) -> row.get("result")).containsExactly("HTTP_ERROR", "HTTP_ERROR");
+		assertThat(newCalls()).extracting((row) -> row.get("source_code")).containsExactly("31", "401");
+		assertThat(this.sourceStateService.get(AlertSource.DISASTER_SMS).getUnverifiedReason())
+			.isEqualTo(UnverifiedReason.KEY_INVALID);
+		sources.verify();
+	}
+
+	/** 재난안전데이터공유플랫폼 오픈API 에러코드 표의 게이트웨이 XML 오류 모양. */
+	private static String gatewayXml(String authMsg, String reasonCode) {
+		return "<OpenAPI_ServiceResponse><cmmMsgHeader><errMsg>SERVICE ERROR</errMsg><returnAuthMsg>" + authMsg
+				+ "</returnAuthMsg><returnReasonCode>" + reasonCode + "</returnReasonCode></cmmMsgHeader>"
+				+ "</OpenAPI_ServiceResponse>";
 	}
 
 	@Test

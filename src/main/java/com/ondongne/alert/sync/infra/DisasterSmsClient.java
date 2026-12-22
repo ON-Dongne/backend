@@ -1,5 +1,6 @@
 package com.ondongne.alert.sync.infra;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -10,6 +11,8 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.ondongne.alert.sync.SyncProperties;
 import com.ondongne.common.config.TimeConfig;
@@ -17,6 +20,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClientResponseException;
 
 /**
  * 행정안전부 긴급재난문자 조회 (contracts/public-sources.md 1절). 날짜({@code crtDt}) 단위로만 조회되므로 오늘(자정 직후에는
@@ -36,6 +40,15 @@ public class DisasterSmsClient {
 
 	/** 자정 직후 이 시간 안에는 어제 날짜도 함께 받는다. */
 	static final LocalTime YESTERDAY_UNTIL = LocalTime.of(0, 10);
+
+	/**
+	 * 게이트웨이 오류는 JSON이 아니라 XML로 온다(contracts/public-sources.md 1절). 그 안의 사유 코드만 꺼낸다. 예시 XML은 닫는
+	 * 태그에 {@code /}가 없어서 여는 태그 뒤 숫자만 본다.
+	 */
+	private static final Pattern GATEWAY_REASON = Pattern.compile("<returnReasonCode>\\s*(\\d{1,4})\\s*<");
+
+	/** 게이트웨이의 서비스 요청제한횟수 초과 코드. */
+	static final String GATEWAY_RATE_LIMIT = "22";
 
 	private static final DateTimeFormatter CRT_DT = DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm:ss");
 
@@ -92,7 +105,48 @@ public class DisasterSmsClient {
 	}
 
 	private JsonNode request(LocalDate date, int page) {
-		byte[] body = this.clients.disasterSms()
+		byte[] body;
+		try {
+			body = fetchBody(date, page);
+		}
+		catch (RestClientResponseException ex) {
+			// 오류 상태로 온 게이트웨이 한도 초과만 따로 나눈다. 401·403 같은 다른 상태는 그대로 둬 키 오류로 남긴다.
+			if (GATEWAY_RATE_LIMIT.equals(gatewayReason(ex.getResponseBodyAsByteArray()))) {
+				throw new SourceErrorException(GATEWAY_RATE_LIMIT);
+			}
+			throw ex;
+		}
+		if (body == null || body.length == 0) {
+			throw new IllegalArgumentException("empty response");
+		}
+		String gateway = gatewayReason(body);
+		if (gateway != null) {
+			throw new SourceErrorException(gateway);
+		}
+		return this.jsonMapper.readTree(body);
+	}
+
+	/**
+	 * 본문이 게이트웨이 XML 오류면 사유 코드를, 코드를 못 찾으면 {@code GATEWAY}를 준다. XML이 아니면 {@code null}이다. 본문은
+	 * 기록하지 않는다.
+	 */
+	static String gatewayReason(byte[] body) {
+		if (body == null) {
+			return null;
+		}
+		int i = 0;
+		while (i < body.length && Character.isWhitespace(body[i])) {
+			i++;
+		}
+		if (i >= body.length || body[i] != '<') {
+			return null;
+		}
+		Matcher matcher = GATEWAY_REASON.matcher(new String(body, i, Math.min(body.length - i, 4096), StandardCharsets.UTF_8));
+		return matcher.find() ? matcher.group(1) : "GATEWAY";
+	}
+
+	private byte[] fetchBody(LocalDate date, int page) {
+		return this.clients.disasterSms()
 			.get()
 			.uri((builder) -> builder.path(PATH)
 				.queryParam("serviceKey", "{serviceKey}")
@@ -104,10 +158,6 @@ public class DisasterSmsClient {
 						"numOfRows", ROWS, "crtDt", date.format(DateTimeFormatter.BASIC_ISO_DATE))))
 			.retrieve()
 			.body(byte[].class);
-		if (body == null || body.length == 0) {
-			throw new IllegalArgumentException("empty response");
-		}
-		return this.jsonMapper.readTree(body);
 	}
 
 	private static DisasterSmsMessage toMessage(JsonNode item) {

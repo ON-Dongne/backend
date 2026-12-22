@@ -132,6 +132,7 @@ public class SourceStateService {
 	 * <li>관리자가 남긴 {@code MAPPING_WRONG}은 호출 결과로 바꾸지 않는다.</li>
 	 * <li>키 없음 → {@code KEY_PENDING}</li>
 	 * <li>HTTP 401·403 → {@code KEY_INVALID}</li>
+	 * <li>하루 호출 한도 초과({@code RATE_LIMITED})는 출처 고장이 아니라서 {@code SOURCE_DOWN}으로 올리지 않는다(T064).</li>
 	 * <li>그 밖의 장애(HTTP 오류, 시간 초과, 해석 실패)는 연속 {@value #SOURCE_DOWN_AFTER}회째부터 {@code SOURCE_DOWN}. 그
 	 * 전에는 사유를 그대로 두되, 키가 생겨 호출한 것이므로 {@code KEY_PENDING}은 {@code NO_DATA_YET}으로 돌린다.</li>
 	 * <li>정상 호출이면 키·장애 사유를 {@code NO_DATA_YET}(관리자 확인 대기)으로 돌린다.</li>
@@ -150,7 +151,7 @@ public class SourceStateService {
 			return UnverifiedReason.KEY_INVALID;
 		}
 		if (result.isFailure()) {
-			if (consecutiveFailures >= SOURCE_DOWN_AFTER) {
+			if (result != SyncResult.RATE_LIMITED && consecutiveFailures >= SOURCE_DOWN_AFTER) {
 				return UnverifiedReason.SOURCE_DOWN;
 			}
 			return (current == null || current == UnverifiedReason.KEY_PENDING) ? UnverifiedReason.NO_DATA_YET

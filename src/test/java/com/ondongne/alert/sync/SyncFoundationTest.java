@@ -112,6 +112,8 @@ class SyncFoundationTest extends SyncTestSupport {
 			.isEqualTo(UnverifiedReason.KEY_INVALID);
 		assertThat(SourceStateService.nextReason(UnverifiedReason.NO_DATA_YET, SyncResult.TIMEOUT, null, 3))
 			.isEqualTo(UnverifiedReason.SOURCE_DOWN);
+		assertThat(SourceStateService.nextReason(UnverifiedReason.NO_DATA_YET, SyncResult.RATE_LIMITED, "22", 5))
+			.isEqualTo(UnverifiedReason.NO_DATA_YET);
 		assertThat(SourceStateService.nextReason(UnverifiedReason.MAPPING_WRONG, SyncResult.OK, "00", 0))
 			.isEqualTo(UnverifiedReason.MAPPING_WRONG);
 	}
