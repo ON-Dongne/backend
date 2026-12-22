@@ -1,0 +1,75 @@
+name: Production CD (EC2)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+
+concurrency:
+  group: ondongne-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to AWS EC2 (ondongne.site)
+    if: github.event_name == 'workflow_dispatch' || vars.CD_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check deployment secrets when triggered manually
+        id: check
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          if [[ -z "$DEPLOY_HOST" || -z "$DEPLOY_USER" || -z "$DEPLOY_SSH_KEY" ]]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Production CD Setup Guide"
+              echo "자동 배포를 활성화하려면 GitHub 저장소 **Settings -> Secrets and variables -> Actions**에 아래 항목을 등록하세요."
+              echo "- Secrets: \`DEPLOY_HOST\`, \`DEPLOY_USER\`, \`DEPLOY_SSH_KEY\` (선택: \`DEPLOY_PORT\`, \`DEPLOY_PATH\`)"
+              echo "- Variables: \`CD_ENABLED=true\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy via SSH (deploy/deploy.sh)
+        if: steps.check.outputs.configured == 'true'
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH || '~/finalproject/backend' }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "$DEPLOY_PORT" -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+
+          ssh -i ~/.ssh/deploy_key -p "$DEPLOY_PORT" "${DEPLOY_USER}@${DEPLOY_HOST}" bash -se <<EOF
+          set -euo pipefail
+          cd ${DEPLOY_PATH}
+          git fetch origin master
+          git checkout master
+          git merge --ff-only origin/master
+          if [[ -d ../frontend/.git ]]; then
+            (cd ../frontend && git fetch origin master && git checkout master && git merge --ff-only origin/master)
+          fi
+          bash deploy/deploy.sh
+          EOF
+
+      - name: Production HTTP health check (https://ondongne.site/api/alerts)
+        if: steps.check.outputs.configured == 'true'
+        run: |
+          for i in {1..15}; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" https://ondongne.site/api/alerts || true)
+            if [[ "$code" == "200" ]]; then
+              echo "[OK] https://ondongne.site/api/alerts responded HTTP 200"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "[FAIL] https://ondongne.site/api/alerts did not return HTTP 200" >&2
+          exit 1
