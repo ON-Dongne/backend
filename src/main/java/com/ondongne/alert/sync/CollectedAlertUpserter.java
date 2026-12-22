@@ -1,0 +1,198 @@
+package com.ondongne.alert.sync;
+
+import java.time.Clock;
+import java.time.OffsetDateTime;
+import java.util.Optional;
+
+import com.ondongne.alert.application.AlertIssuedEvent;
+import com.ondongne.alert.domain.Alert;
+import com.ondongne.alert.domain.AlertSource;
+import com.ondongne.alert.domain.Appearance;
+import com.ondongne.alert.domain.MissingPerson;
+import com.ondongne.alert.infra.AlertRepository;
+import com.ondongne.alert.infra.AppearanceRepository;
+import com.ondongne.alert.infra.MissingPersonRepository;
+import com.ondongne.alert.sync.infra.DisasterSmsClient.DisasterSmsMessage;
+import com.ondongne.alert.sync.infra.PhotoFetcher;
+import com.ondongne.alert.sync.infra.Safe182Client.Safe182Person;
+import com.ondongne.common.config.TimeConfig;
+
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * 수집한 실종경보를 출처 안 유일 키(data-model.md {@code alerts.msg_sn}, {@code alerts.safe182_id})로 새로 만들거나 고친다
+ * (research 1-5, FR-004·005·007). 건마다 새 트랜잭션을 열어 한 건의 실패가 다른 건을 막지 않는다.
+ * <ul>
+ * <li>새 경보의 {@code visibility}는 출처가 검증됐으면 {@code PUBLIC}, 아니면 {@code PENDING_REVIEW}다</li>
+ * <li>해제된 경보는 다시 살리지 않는다(FR-020)</li>
+ * <li>유일 키나 원문이 없는 건은 등록하지 않는다({@code skipped_invalid_count})</li>
+ * <li>새 경보마다 001 착의 추출을 한 번 부른다({@link AlertIssuedEvent})</li>
+ * </ul>
+ * 실명은 {@link NameMasker}로 가린 값만 저장하고, 원문·실명·사진은 로그에 남기지 않는다.
+ */
+@Component
+public class CollectedAlertUpserter {
+
+	/** data-model.md {@code alerts.raw_message}로 넣는 원문 길이. */
+	static final int RAW_MAX = 1000;
+
+	/** data-model.md {@code alerts.region_name} 길이. */
+	static final int REGION_MAX = 100;
+
+	/** data-model.md {@code alerts.last_seen_addr} 길이. */
+	static final int ADDR_MAX = 200;
+
+	/** 두 출처 모두 표시 기한 필드가 없어 7일로 둔다(research 3-4). */
+	static final int DISPLAY_DAYS = 7;
+
+	private final AlertRepository alertRepository;
+
+	private final MissingPersonRepository missingPersonRepository;
+
+	private final AppearanceRepository appearanceRepository;
+
+	private final PhotoFetcher photoFetcher;
+
+	private final ApplicationEventPublisher events;
+
+	private final TransactionTemplate newTransaction;
+
+	private final Clock clock;
+
+	public CollectedAlertUpserter(AlertRepository alertRepository, MissingPersonRepository missingPersonRepository,
+			AppearanceRepository appearanceRepository, PhotoFetcher photoFetcher, ApplicationEventPublisher events,
+			PlatformTransactionManager transactionManager, Clock clock) {
+		this.alertRepository = alertRepository;
+		this.missingPersonRepository = missingPersonRepository;
+		this.appearanceRepository = appearanceRepository;
+		this.photoFetcher = photoFetcher;
+		this.events = events;
+		this.clock = clock;
+		this.newTransaction = new TransactionTemplate(transactionManager);
+		this.newTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+	}
+
+	/** 긴급재난문자 한 건. 실종경보 가려내기를 이미 통과한 문자다. */
+	public Outcome upsertDisasterSms(DisasterSmsMessage message, boolean sourceVerified) {
+		if (message.sn() == null || message.content() == null || message.createdAt() == null) {
+			return Outcome.SKIPPED_INVALID;
+		}
+		return this.newTransaction.execute((status) -> {
+			OffsetDateTime now = OffsetDateTime.now(this.clock);
+			Optional<Alert> existing = this.alertRepository.findBySourceAndMsgSn(AlertSource.DISASTER_SMS,
+					message.sn());
+			if (existing.isPresent()) {
+				return touch(existing.get(), now);
+			}
+			Alert alert = this.alertRepository.save(Alert.collected(AlertSource.DISASTER_SMS, message.sn(),
+					sourceVerified, cut(message.region(), REGION_MAX), null, Alert.Coordinates.none(),
+					cut(message.content(), RAW_MAX), message.createdAt(), now,
+					message.createdAt().plusDays(DISPLAY_DAYS)));
+			// 문자에는 실종 일시·이름·성별·나이 칸이 없다. 이름·성별·나이·장소는 착의 추출이 원문 대조를 거쳐 채운다(T024)
+			MissingPerson person = this.missingPersonRepository.save(MissingPerson.of(alert, null, null, null, null));
+			this.appearanceRepository.save(Appearance.pending(person));
+			this.events.publishEvent(new AlertIssuedEvent(alert.getId()));
+			return Outcome.CREATED;
+		});
+	}
+
+	/**
+	 * 안전Dream 한 건.
+	 * @param mayCreate 발생 7일 이내라 새로 등록해도 되는지(FR-002a). 아니면 이미 등록된 경보만 고친다
+	 */
+	public Outcome upsertSafe182(Safe182Person person, boolean sourceVerified, boolean mayCreate) {
+		if (person.id() == null || person.occurredOn() == null) {
+			return Outcome.SKIPPED_INVALID;
+		}
+		return this.newTransaction.execute((status) -> {
+			OffsetDateTime now = OffsetDateTime.now(this.clock);
+			Optional<Alert> existing = this.alertRepository.findBySourceAndSafe182Id(AlertSource.SAFE182, person.id());
+			if (existing.isPresent()) {
+				Outcome outcome = touch(existing.get(), now);
+				if (outcome == Outcome.UPDATED) {
+					retryPhoto(existing.get(), person);
+				}
+				return outcome;
+			}
+			if (!mayCreate) {
+				return Outcome.OUT_OF_RANGE;
+			}
+			OffsetDateTime missingAt = person.occurredOn().atStartOfDay(TimeConfig.KST).toOffsetDateTime();
+			String nameMasked = NameMasker.mask(person.name());
+			Alert alert = this.alertRepository.save(Alert.collected(AlertSource.SAFE182, person.id(), sourceVerified,
+					cut(person.address(), REGION_MAX), cut(person.address(), ADDR_MAX), Alert.Coordinates.none(),
+					cut(rawMessage(person, nameMasked), RAW_MAX), now, now, missingAt.plusDays(DISPLAY_DAYS)));
+			MissingPerson saved = this.missingPersonRepository
+				.save(MissingPerson.of(alert, missingAt, nameMasked, person.gender(), person.age()));
+			this.appearanceRepository.save(Appearance.pending(saved));
+			this.photoFetcher.store(alert.getId(), person.photoBase64()).ifPresent(saved::attachPhoto);
+			this.events.publishEvent(new AlertIssuedEvent(alert.getId()));
+			return Outcome.CREATED;
+		});
+	}
+
+	private static Outcome touch(Alert alert, OffsetDateTime now) {
+		if (!alert.isActive()) {
+			return Outcome.SKIPPED_RELEASED;
+		}
+		alert.seenInSource(now);
+		return Outcome.UPDATED;
+	}
+
+	/** 지난번에 사진을 못 받았으면 다시 확인한다(research 2-1). */
+	private void retryPhoto(Alert alert, Safe182Person person) {
+		MissingPerson saved = alert.getMissingPerson();
+		if (saved != null && saved.getPhotoPath() == null) {
+			this.photoFetcher.store(alert.getId(), person.photoBase64()).ifPresent(saved::attachPhoto);
+		}
+	}
+
+	/**
+	 * 안전Dream은 문장 원문이 없어 필드로 원문을 만든다(research 2-4). 실명 대신 가린 이름만 넣는다.
+	 */
+	static String rawMessage(Safe182Person person, String nameMasked) {
+		StringBuilder raw = new StringBuilder("[안전Dream] ");
+		raw.append((nameMasked != null) ? nameMasked : "이름 미상");
+		StringBuilder info = new StringBuilder();
+		if (person.gender() != null) {
+			info.append(person.gender() == com.ondongne.alert.domain.Gender.M ? "남" : "여");
+		}
+		if (person.age() != null) {
+			info.append(info.isEmpty() ? "" : ", ").append(person.age()).append("세");
+		}
+		if (!info.isEmpty()) {
+			raw.append('(').append(info).append(')');
+		}
+		raw.append(", ").append(person.occurredOn()).append(' ');
+		raw.append((person.address() != null) ? person.address() : "장소 미상").append("에서 실종.");
+		if (person.clothing() != null) {
+			raw.append(" 착의: ").append(person.clothing()).append('.');
+		}
+		if (person.features() != null) {
+			raw.append(" 특징: ").append(person.features()).append('.');
+		}
+		return raw.toString();
+	}
+
+	private static String cut(String value, int max) {
+		if (value == null) {
+			return null;
+		}
+		String trimmed = value.strip();
+		return (trimmed.length() <= max) ? trimmed : trimmed.substring(0, max);
+	}
+
+	/** 한 건 처리 결과. 호출 기록 건수(data-model.md {@code sync_calls})로 센다. */
+	public enum Outcome {
+
+		CREATED, UPDATED, SKIPPED_RELEASED, SKIPPED_INVALID,
+		/** 등록 범위(발생 7일) 밖이고 아직 등록되지 않은 안전Dream 건. 세지 않는다. */
+		OUT_OF_RANGE
+
+	}
+
+}

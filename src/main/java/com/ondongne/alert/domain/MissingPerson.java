@@ -71,6 +71,21 @@ public class MissingPerson {
 		return person;
 	}
 
+	/**
+	 * 비어 있는 항목만 채운다(contracts/appearance-extraction-delta.md 3절). 출처가 준 값은 덮어쓰지 않는다.
+	 */
+	public void fillUnknown(String nameMasked, Gender gender, Integer age) {
+		if (this.nameMasked == null) {
+			this.nameMasked = nameMasked;
+		}
+		if (this.gender == null) {
+			this.gender = gender;
+		}
+		if (this.age == null) {
+			this.age = age;
+		}
+	}
+
 	public void attachPhoto(String photoPath) {
 		this.photoPath = photoPath;
 	}

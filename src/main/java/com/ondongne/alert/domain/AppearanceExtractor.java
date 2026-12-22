@@ -14,6 +14,14 @@ public interface AppearanceExtractor {
 	 */
 	Optional<ExtractedAppearance> extract(String rawMessage);
 
+	/**
+	 * 003 수집 경보용. 착의와 함께 장소·가린 이름·성별·나이도 뽑는다(003 contracts/appearance-extraction-delta.md 1절).
+	 * 기본 구현은 착의만 뽑는다.
+	 */
+	default Optional<ExtractedAppearance> extractWithPerson(String rawMessage) {
+		return extract(rawMessage);
+	}
+
 	/** 추출에 쓰는 모델 ID (data-model.md {@code appearances.model}). */
 	String model();
 
