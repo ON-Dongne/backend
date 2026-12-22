@@ -6,6 +6,9 @@ import java.util.List;
 
 import com.ondongne.alert.domain.Alert;
 import com.ondongne.alert.domain.AlertSource;
+import com.ondongne.alert.domain.Appearance;
+import com.ondongne.alert.domain.ExtractStatus;
+import com.ondongne.alert.domain.MissingPerson;
 import com.ondongne.alert.domain.SourceState;
 import com.ondongne.alert.domain.SyncResult;
 import com.ondongne.alert.domain.UnverifiedReason;
@@ -86,7 +89,10 @@ public class SourceStateService {
 	 * {@code expires_at} 전이면 {@code PUBLIC}, 지났으면 {@code HIDDEN_EXPIRED}가 된다.</li>
 	 * <li>{@code WRONG}: 출처를 미검증({@code MAPPING_WRONG})으로 두고 경보는 그대로 둔다.</li>
 	 * </ul>
-	 * @throws BusinessException {@code ALERT_NOT_FOUND}(경보 없음 또는 다른 출처), {@code SOURCE_ALREADY_VERIFIED}
+	 * 변환을 마친 결과만 확인한다(FR-010, T062). 착의 추출이 끝나지 않은 경보로는 {@code CORRECT}를 받지 않는다. 추출 실패는 착의
+	 * 미상으로 끝난 변환이라 받는다.
+	 * @throws BusinessException {@code ALERT_NOT_FOUND}(경보 없음 또는 다른 출처), {@code SOURCE_ALREADY_VERIFIED},
+	 * {@code EXTRACTION_PENDING}
 	 */
 	public SourceState verify(AlertSource source, long alertId, VerificationResult result, long adminId) {
 		SourceState state = this.repository.findByIdForUpdate(source)
@@ -98,6 +104,9 @@ public class SourceStateService {
 			throw new BusinessException(ErrorCode.SOURCE_ALREADY_VERIFIED);
 		}
 		OffsetDateTime now = OffsetDateTime.now(this.clock);
+		if (result == VerificationResult.CORRECT && isExtractionPending(alert)) {
+			throw new BusinessException(ErrorCode.EXTRACTION_PENDING);
+		}
 		if (result == VerificationResult.WRONG) {
 			state.markUnverified(UnverifiedReason.MAPPING_WRONG);
 			log.info("source verify source={} alertId={} result={}", source, alert.getId(), result);
@@ -109,6 +118,12 @@ public class SourceStateService {
 		log.info("source verify source={} alertId={} result={} published={} expired={}", source, alert.getId(),
 				result, published, expired);
 		return state;
+	}
+
+	private static boolean isExtractionPending(Alert alert) {
+		MissingPerson person = alert.getMissingPerson();
+		Appearance appearance = (person != null) ? person.getAppearance() : null;
+		return appearance != null && appearance.getExtractStatus() == ExtractStatus.PENDING;
 	}
 
 	/**

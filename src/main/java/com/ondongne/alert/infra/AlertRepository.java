@@ -139,6 +139,20 @@ public interface AlertRepository extends JpaRepository<Alert, Long> {
 			@Param("precision") com.ondongne.alert.domain.CoordPrecision precision);
 
 	/**
+	 * 대략 위치({@code REGION})인 진행 중 경보만 목격 장소로 찾은 좌표로 바꾼다(003 T061). 그 사이 해제됐거나 이미 다른 정밀도면 0을
+	 * 돌려주고 바꾸지 않는다.
+	 */
+	@Modifying(flushAutomatically = true)
+	@Query("""
+			update Alert a set a.lastSeenLat = :lat, a.lastSeenLng = :lng,
+			       a.coordPrecision = com.ondongne.alert.domain.CoordPrecision.EXACT
+			where a.id = :id and a.status = com.ondongne.alert.domain.AlertStatus.ACTIVE
+			  and a.coordPrecision = com.ondongne.alert.domain.CoordPrecision.REGION
+			""")
+	int refineRegionToExact(@Param("id") Long id, @Param("lat") java.math.BigDecimal lat,
+			@Param("lng") java.math.BigDecimal lng);
+
+	/**
 	 * 안전Dream 정상 조회에서 다시 확인한, 표시 기한 전 진행 중 경보의 누락 횟수를 0으로 돌리고 {@code HIDDEN_MISSING}이면
 	 * {@code PUBLIC}으로 되돌린다(FR-018).
 	 * @param ids 이번 응답의 실종자 번호. 비어 있으면 안 된다

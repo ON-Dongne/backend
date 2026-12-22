@@ -3,6 +3,7 @@ package com.ondongne.alert.sync;
 import java.net.SocketTimeoutException;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -35,6 +36,7 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.anything;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
@@ -366,6 +368,41 @@ class SyncCallRecordTest extends SyncTestSupport {
 	// --- 도우미 ---
 
 	/** 미검증 출처로 실종 문자 한 건을 수집해 PENDING_REVIEW 경보 번호를 돌려준다. */
+	@Test
+	@DisplayName("착의 추출이 끝나지 않은 경보로는 \"변환 맞음\"을 받지 않고(EXTRACTION_PENDING), 추출 실패(착의 미상)는 받는다")
+	void verifyCorrectRejectsPendingExtraction() {
+		long alertId = collectOnePending();
+		setExtractStatus(alertId, "PENDING");
+
+		assertThatThrownBy(() -> this.sourceStateService.verify(AlertSource.DISASTER_SMS, alertId,
+				VerificationResult.CORRECT, ADMIN_ID))
+			.isInstanceOfSatisfying(BusinessException.class,
+					(ex) -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.EXTRACTION_PENDING));
+		assertThat(this.sourceStateService.get(AlertSource.DISASTER_SMS).isVerified()).isFalse();
+		assertThat(visibility(alertId)).isEqualTo("PENDING_REVIEW");
+
+		setExtractStatus(alertId, "FAILED");
+		assertThat(this.sourceStateService
+			.verify(AlertSource.DISASTER_SMS, alertId, VerificationResult.CORRECT, ADMIN_ID)
+			.isVerified()).isTrue();
+	}
+
+	@Test
+	@DisplayName("관리자 API는 추출 중 경보의 \"변환 맞음\"에 409 EXTRACTION_PENDING")
+	void verifyEndpointRejectsPendingExtraction() throws Exception {
+		long alertId = collectOnePending();
+		setExtractStatus(alertId, "PENDING");
+
+		this.mockMvc
+			.perform(post("/api/admin/sync/sources/DISASTER_SMS/verify")
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + login("ADMIN"))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"alertId\":" + alertId + ",\"result\":\"CORRECT\"}"))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("EXTRACTION_PENDING"));
+	}
+
+	/** 수집한 대기 경보 하나. 비동기 착의 추출이 끝날 때까지 기다린다. */
 	private long collectOnePending() {
 		MockSources sources = mockSources();
 		respondJson(sources.disasterSms(), todaySms());
@@ -373,7 +410,19 @@ class SyncCallRecordTest extends SyncTestSupport {
 		Map<String, Object> row = this.jdbc.queryForMap(
 				"SELECT alert_id, visibility FROM alerts WHERE source = 'DISASTER_SMS' AND msg_sn = '900001'");
 		assertThat(row.get("visibility")).isEqualTo("PENDING_REVIEW");
-		return ((Number) row.get("alert_id")).longValue();
+		long alertId = ((Number) row.get("alert_id")).longValue();
+		await().atMost(Duration.ofSeconds(5)).until(() -> !"PENDING".equals(extractStatus(alertId)));
+		return alertId;
+	}
+
+	private String extractStatus(long alertId) {
+		return this.jdbc.queryForObject("SELECT ap.extract_status FROM appearances ap "
+				+ "JOIN missing_persons p USING (person_id) WHERE p.alert_id = ?", String.class, alertId);
+	}
+
+	private void setExtractStatus(long alertId, String status) {
+		this.jdbc.update("UPDATE appearances SET extract_status = ? "
+				+ "WHERE person_id = (SELECT person_id FROM missing_persons WHERE alert_id = ?)", status, alertId);
 	}
 
 	private long insertPendingAlert(AlertSource source, String key, OffsetDateTime expiresAt) {

@@ -10,6 +10,7 @@ import com.ondongne.alert.domain.AlertSource;
 import com.ondongne.alert.domain.AlertStatus;
 import com.ondongne.alert.domain.AppearanceExtractor;
 import com.ondongne.alert.domain.AppearanceValidator;
+import com.ondongne.alert.domain.CoordPrecision;
 import com.ondongne.alert.domain.ExtractStatus;
 import com.ondongne.alert.domain.MissingPerson;
 import com.ondongne.alert.domain.ValidatedAppearance;
@@ -20,6 +21,7 @@ import com.ondongne.common.config.AsyncConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -48,12 +50,15 @@ public class AppearanceExtractionService {
 
 	private final TransactionTemplate newTransaction;
 
+	private final ApplicationEventPublisher events;
+
 	private final Clock clock;
 
 	public AppearanceExtractionService(AlertRepository alertRepository, AppearanceRepository appearanceRepository,
 			AppearanceExtractor extractor, AppearanceValidator validator,
-			PlatformTransactionManager transactionManager, Clock clock) {
+			PlatformTransactionManager transactionManager, ApplicationEventPublisher events, Clock clock) {
 		this.alertRepository = alertRepository;
+		this.events = events;
 		this.appearanceRepository = appearanceRepository;
 		this.extractor = extractor;
 		this.validator = validator;
@@ -120,11 +125,14 @@ public class AppearanceExtractionService {
 
 	/**
 	 * 비어 있는 실종자 항목과 장소만 채운다(003 contracts/appearance-extraction-delta.md 3절). 안전Dream 출처 값은 덮어쓰지
-	 * 않는다. 이름은 가린 값이다.
+	 * 않는다. 이름은 가린 값이다. 대략 위치 경보에 장소를 넣었으면 그 장소로 좌표를 다시 찾게 알린다(003 T061).
 	 */
 	private void fillPerson(long alertId, ValidatedPerson person) {
 		this.alertRepository.findById(alertId).ifPresent((alert) -> {
-			alert.fillLastSeenAddr(person.lastSeenPlace());
+			if (alert.fillLastSeenAddr(person.lastSeenPlace())
+					&& alert.getCoordPrecision() == CoordPrecision.REGION) {
+				this.events.publishEvent(new LastSeenPlaceFilledEvent(alertId, alert.getLastSeenAddr()));
+			}
 			MissingPerson missingPerson = alert.getMissingPerson();
 			if (missingPerson != null) {
 				missingPerson.fillUnknown(person.nameMasked(), person.gender(), person.age());
