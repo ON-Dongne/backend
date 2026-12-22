@@ -4,6 +4,8 @@ on:
   workflow_dispatch:
   push:
     branches: [master]
+  repository_dispatch:
+    types: [frontend-updated]
 
 concurrency:
   group: ondongne-production-deploy
@@ -12,24 +14,36 @@ concurrency:
 jobs:
   deploy:
     name: Deploy to AWS EC2 (ondongne.site)
-    if: github.event_name == 'workflow_dispatch' || vars.CD_ENABLED == 'true'
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      vars.CD_ENABLED == 'true' ||
+      (github.event_name == 'repository_dispatch' && github.event.client_payload.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     steps:
-      - name: Check deployment secrets when triggered manually
+      - name: Check deployment secrets
         id: check
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          CD_ENABLED_FLAG: ${{ vars.CD_ENABLED }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          if [[ -z "$DEPLOY_HOST" || -z "$DEPLOY_USER" || -z "$DEPLOY_SSH_KEY" ]]; then
+          if [[ -z "$DEPLOY_HOST" || -z "$DEPLOY_USER" || -z "$DEPLOY_SSH_KEY" || -z "$DEPLOY_KNOWN_HOSTS" ]]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
             {
               echo "### Production CD Setup Guide"
+              echo "백엔드와 프론트엔드(\`repository_dispatch: frontend-updated\`)의 모든 운영 배포는 이 단일 워크플로우에서 순차 실행됩니다."
               echo "자동 배포를 활성화하려면 GitHub 저장소 **Settings -> Secrets and variables -> Actions**에 아래 항목을 등록하세요."
-              echo "- Secrets: \`DEPLOY_HOST\`, \`DEPLOY_USER\`, \`DEPLOY_SSH_KEY\` (선택: \`DEPLOY_PORT\`, \`DEPLOY_PATH\`)"
+              echo "- Secrets: \`DEPLOY_HOST\`, \`DEPLOY_USER\`, \`DEPLOY_SSH_KEY\`, \`DEPLOY_KNOWN_HOSTS\` (선택: \`DEPLOY_PORT\`, \`DEPLOY_PATH\`)"
+              echo "  - \`DEPLOY_KNOWN_HOSTS\`: 신뢰할 수 있는 환경에서 서버 호스트 키 지문을 대조한 \`known_hosts\` 값(예: \`ssh-keyscan -p 22 -H <DEPLOY_HOST>\` 검증 결과)"
               echo "- Variables: \`CD_ENABLED=true\`"
             } >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$CD_ENABLED_FLAG" == "true" && "$EVENT_NAME" != "workflow_dispatch" ]]; then
+              echo "[FAIL] CD_ENABLED=true 상태에서 필수 배포 시크릿(DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS)이 누락되었습니다." >&2
+              exit 1
+            fi
           else
             echo "configured=true" >> "$GITHUB_OUTPUT"
           fi
@@ -41,14 +55,21 @@ jobs:
           DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH || '~/finalproject/backend' }}
+          TRIGGER_EVENT: ${{ github.event_name }}
+          DISPATCH_ACTION: ${{ github.event.action }}
+          CLIENT_REPO: ${{ github.event.client_payload.repository }}
+          CLIENT_SHA: ${{ github.event.client_payload.sha }}
         run: |
+          echo "[trigger] event=${TRIGGER_EVENT} action=${DISPATCH_ACTION:-none} source=${CLIENT_REPO:-ON-Dongne/backend}@${CLIENT_SHA:-${GITHUB_SHA}}"
           install -m 700 -d ~/.ssh
           printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -p "$DEPLOY_PORT" -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
 
-          ssh -i ~/.ssh/deploy_key -p "$DEPLOY_PORT" "${DEPLOY_USER}@${DEPLOY_HOST}" bash -se <<EOF
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -p "$DEPLOY_PORT" "${DEPLOY_USER}@${DEPLOY_HOST}" bash -se <<EOF
           set -euo pipefail
           cd ${DEPLOY_PATH}
           git fetch origin master
@@ -60,16 +81,22 @@ jobs:
           bash deploy/deploy.sh
           EOF
 
-      - name: Production HTTP health check (https://ondongne.site/api/alerts)
+      - name: Production HTTP health check (https://ondongne.site & /api/alerts)
         if: steps.check.outputs.configured == 'true'
         run: |
-          for i in {1..15}; do
-            code=$(curl -s -o /dev/null -w "%{http_code}" https://ondongne.site/api/alerts || true)
-            if [[ "$code" == "200" ]]; then
-              echo "[OK] https://ondongne.site/api/alerts responded HTTP 200"
-              exit 0
+          for url in "https://ondongne.site/" "https://ondongne.site/api/alerts"; do
+            ok=false
+            for i in {1..15}; do
+              code=$(curl -s -o /dev/null -w "%{http_code}" "$url" || true)
+              if [[ "$code" == "200" ]]; then
+                echo "[OK] $url responded HTTP 200"
+                ok=true
+                break
+              fi
+              sleep 3
+            done
+            if [[ "$ok" != "true" ]]; then
+              echo "[FAIL] $url did not return HTTP 200" >&2
+              exit 1
             fi
-            sleep 3
           done
-          echo "[FAIL] https://ondongne.site/api/alerts did not return HTTP 200" >&2
-          exit 1
