@@ -2,6 +2,8 @@
 # 개발 PC의 .env가 읽혀도 실제 키·폴더를 쓰지 않도록 여기서 덮어쓴다.
 ondongne:
   upload-dir: build/test-uploads
+  density:
+    maturation-sweep-enabled: false
   seed:
     # 가상 좌표(서울시청 부근)
     lat: 37.566000

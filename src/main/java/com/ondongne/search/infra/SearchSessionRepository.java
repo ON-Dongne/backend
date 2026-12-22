@@ -21,6 +21,8 @@ public interface SearchSessionRepository extends JpaRepository<SearchSession, Lo
 
 	List<SearchSession> findByUserIdOrderByStartedAtDesc(Long userId);
 
+	List<SearchSession> findByStatus(SearchSessionStatus status);
+
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("SELECT s FROM SearchSession s WHERE s.id = :sessionId")
 	Optional<SearchSession> findByIdForUpdate(@Param("sessionId") long sessionId);
