@@ -49,17 +49,23 @@ abstract class ReleaseTestSupport extends PostgresTestBase {
 
 	private long lastReportId;
 
+	private long lastSessionId;
+
 	@BeforeEach
 	void rememberState() {
 		this.cleanup = AlertCleanup.remember(this.jdbc);
 		this.lastIncidentId = this.jdbc.queryForObject("SELECT coalesce(max(incident_id), 0) FROM incidents",
 				Long.class);
 		this.lastReportId = this.jdbc.queryForObject("SELECT coalesce(max(report_id), 0) FROM reports", Long.class);
+		this.lastSessionId = this.jdbc.queryForObject("SELECT coalesce(max(session_id), 0) FROM search_sessions",
+				Long.class);
 	}
 
 	@AfterEach
 	void restoreState() {
 		this.jdbc.update("DELETE FROM reports WHERE report_id > ?", this.lastReportId);
+		this.jdbc.update("DELETE FROM track_points WHERE session_id > ?", this.lastSessionId);
+		this.jdbc.update("DELETE FROM search_sessions WHERE session_id > ?", this.lastSessionId);
 		this.jdbc.update("UPDATE alerts SET incident_id = NULL WHERE incident_id > ?", this.lastIncidentId);
 		this.jdbc.update("DELETE FROM incidents WHERE incident_id > ?", this.lastIncidentId);
 		this.cleanup.restore();
@@ -80,6 +86,51 @@ abstract class ReleaseTestSupport extends PostgresTestBase {
 		this.jdbc.update("INSERT INTO missing_persons (alert_id, name_masked, gender, age) VALUES (?, '가○○', 'M', 79)",
 				alertId);
 		return alertId;
+	}
+
+	/**
+	 * 진행 중 수색 세션과 받아들인 위치 하나(002 {@code search_sessions}, {@code track_points}). 사용자는 가상 번호다.
+	 * @return 세션 번호
+	 */
+	long insertActiveSearch(long alertId) {
+		Timestamp now = Timestamp.from(Instant.now());
+		long sessionId = this.jdbc.queryForObject("""
+				INSERT INTO search_sessions (alert_id, user_id, status, started_at, valid_point_count)
+				VALUES (?, 900001, 'ACTIVE', ?, 1)
+				RETURNING session_id
+				""", Long.class, alertId, now);
+		insertTrackPoint(sessionId, 1);
+		return sessionId;
+	}
+
+	/** 세션에 받아들인 위치 하나를 넣는다. 해제 뒤 늦게 커밋된 쓰기를 흉내 낼 때도 쓴다. */
+	void insertTrackPoint(long sessionId, int clientSeq) {
+		Timestamp now = Timestamp.from(Instant.now());
+		this.jdbc.update("""
+				INSERT INTO track_points (session_id, client_seq, lat, lng, accuracy_m, recorded_at, filter_status,
+				                          segment_no, created_at)
+				VALUES (?, ?, ?, ?, 10.00, ?, 'ACCEPTED', 1, ?)
+				""", sessionId, clientSeq, LAT, LNG, now, now);
+	}
+
+	int countTrackPoints(long alertId) {
+		return this.jdbc.queryForObject("""
+				SELECT count(*) FROM track_points t JOIN search_sessions s ON s.session_id = t.session_id
+				WHERE s.alert_id = ?
+				""", Integer.class, alertId);
+	}
+
+	/** 실종자에 착의 추출 결과 한 건을 붙인다. */
+	void insertAppearance(long alertId) {
+		this.jdbc.update("""
+				INSERT INTO appearances (person_id, extract_status, top)
+				SELECT person_id, 'SUCCESS', '가상 상의' FROM missing_persons WHERE alert_id = ?
+				""", alertId);
+	}
+
+	int countPersons(long alertId) {
+		return this.jdbc.queryForObject("SELECT count(*) FROM missing_persons WHERE alert_id = ?", Integer.class,
+				alertId);
 	}
 
 	/** 두 경보를 같은 사건으로 묶는다. */

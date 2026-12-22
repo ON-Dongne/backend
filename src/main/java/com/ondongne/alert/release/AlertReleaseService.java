@@ -120,6 +120,36 @@ public class AlertReleaseService {
 	}
 
 	/**
+	 * 관리자의 다시 시도 (contracts/admin-release.md 2장, research 2). 다음 시도 시각을 지금으로 당긴다. 파기는 커밋 뒤
+	 * {@link ReleasePurgeRunner#runOnce(long)}가 한다.
+	 * @throws BusinessException {@code NOT_FOUND}: 해제 기록이 없다. {@code RELEASE_ALREADY_COMPLETED}: 이미 완료됐다
+	 */
+	@Transactional
+	public void requestRetry(long releaseId) {
+		AlertRelease release = this.releaseRepository.findById(releaseId)
+			.orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+		if (release.isCompleted()) {
+			throw new BusinessException(ErrorCode.RELEASE_ALREADY_COMPLETED);
+		}
+		release.requestRetry(OffsetDateTime.now(this.clock));
+	}
+
+	/**
+	 * 해제 한 건의 현재 상태와 단계(ALERT, SEARCH, DENSITY, REPORT 순).
+	 * @throws BusinessException {@code NOT_FOUND}: 해제 기록이 없다
+	 */
+	@Transactional(readOnly = true)
+	public ReleaseView view(long releaseId) {
+		AlertRelease release = this.releaseRepository.findById(releaseId)
+			.orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+		return new ReleaseView(release,
+				this.stepRepository.findByReleaseId(releaseId)
+					.stream()
+					.sorted(Comparator.comparing(ReleasePurgeStep::getDomain))
+					.toList());
+	}
+
+	/**
 	 * 해제 확정 결과.
 	 * @param alreadyReleased 요청 전에 이미 해제돼 있었는지
 	 * @param releaseGroupId 묶음 번호. 해제 기록 없이 해제된 경보면 {@code null}

@@ -61,6 +61,21 @@ public class AdminReleaseController {
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body);
 	}
 
+	/**
+	 * 다시 시도 (2장, FR-012). 다음 시도 시각을 지금으로 당기고 바로 한 번 진행한 뒤 해제 한 건의 상태를 돌려준다. 스케줄러가 같은 해제를
+	 * 잡고 있으면 이번 진행은 건너뛰고 그 시점의 상태를 준다. {@code 404 NOT_FOUND}: 해제 기록이 없다.
+	 * {@code 409 RELEASE_ALREADY_COMPLETED}: 이미 완료됐다.
+	 */
+	@PostMapping("/releases/{releaseId}/retry")
+	public ResponseEntity<ReleaseItemResponse> retry(@PathVariable long releaseId) {
+		this.releaseService.requestRetry(releaseId);
+		this.purgeRunner.runOnce(releaseId);
+		AlertReleaseService.ReleaseView view = this.releaseService.view(releaseId);
+		return ResponseEntity.ok()
+			.cacheControl(CacheControl.noStore())
+			.body(ReleaseItemResponse.of(view.release(), view.steps()));
+	}
+
 	private static ReleaseReason parseReason(ReleaseRequest request) {
 		if (request == null || request.reason() == null || request.reason().isBlank()) {
 			throw BusinessException.invalidField("reason", ErrorResponse.Reason.REQUIRED);
