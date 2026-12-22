@@ -27,6 +27,10 @@ ondongne:
     kakao-local:
       rest-api-key: ""
 
+  # 파기 스케줄러는 끄고 테스트가 Runner를 직접 부른다
+  release:
+    scheduler-enabled: false
+
 openai:
   api-key: ""
   # 실수로 불러도 밖으로 나가지 않는 주소

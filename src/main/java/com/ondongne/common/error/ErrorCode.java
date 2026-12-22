@@ -27,6 +27,8 @@ public enum ErrorCode {
 	EXTRACTION_PENDING(HttpStatus.CONFLICT, "착의 추출이 끝난 뒤 변환을 확인해 주세요."),
 	INVALID_LINK(HttpStatus.BAD_REQUEST, "출처가 서로 다른 진행 중 수집 경보 두 개만 연결할 수 있습니다."),
 	ALREADY_LINKED(HttpStatus.CONFLICT, "이미 다른 사건에 연결된 경보입니다."),
+	/** 005: 파기까지 끝난 해제는 다시 시도할 수 없다(contracts/admin-release.md 4장). */
+	RELEASE_ALREADY_COMPLETED(HttpStatus.CONFLICT, "이미 파기까지 끝난 해제입니다."),
 	SYNTHETIC_NOT_ALLOWED_FOR_REAL_ALERT(HttpStatus.CONFLICT, "실제 경보에는 합성 참여자 경로를 투입할 수 없습니다."),
 	REPORT_NOT_FOUND(HttpStatus.NOT_FOUND, "제보를 찾을 수 없습니다."),
 	UNSUPPORTED_PHOTO_FORMAT(HttpStatus.BAD_REQUEST, "지원하지 않는 사진 형식입니다. (jpg, png, webp만 가능)"),
