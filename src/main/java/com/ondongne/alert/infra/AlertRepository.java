@@ -199,6 +199,9 @@ public interface AlertRepository extends JpaRepository<Alert, Long> {
 			""")
 	int hideExpired(@Param("now") OffsetDateTime now);
 
+	/** 사건에 묶인 출처별 경보. 묶인 경보의 대표(안전Dream)를 찾을 때 쓴다(FR-018). */
+	Optional<Alert> findFirstByIncidentIdAndSourceAndStatus(Long incidentId, AlertSource source, AlertStatus status);
+
 	/** 사건에 묶인 경보 전부(상태와 상관없이). 연결을 풀 때 쓴다. */
 	List<Alert> findByIncidentId(Long incidentId);
 

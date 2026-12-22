@@ -26,8 +26,8 @@ import org.springframework.transaction.annotation.Transactional;
  * <ul>
  * <li>자동 연결: 새 경보와 다른 출처의 진행 중 단독 경보가 가린 이름, 성별, 나이, 실종 날짜, 지역(시군구) 다섯 가지가 모두 비어
  * 있지 않고 같으며 그런 후보가 딱 하나일 때만 {@code AUTO} 사건으로 묶는다. 후보가 둘 이상이면 근거가 부족하다고 보고 묶지 않는다</li>
- * <li>관리자 연결·풀기: 관제 화면이 부른다. 풀 때 경보만 단독으로 돌리고 수색 기록·제보는 건드리지 않는다(수색은 경보 번호에 걸려
- * 있다)</li>
+ * <li>관리자 연결·풀기: 관제 API가 부른다. 풀면 사건을 지우고 경보만 단독으로 돌린다. 수색 기록·제보는 경보 번호에 걸려 있어
+ * 그대로다</li>
  * </ul>
  * 한 사건에는 출처마다 경보 하나까지다. 이름·나이 같은 값은 로그에 남기지 않는다.
  */
@@ -81,17 +81,19 @@ public class IncidentLinker {
 	}
 
 	/**
-	 * 관리자가 두 수집 경보를 같은 사건으로 묶는다(FR-019a).
-	 * @throws BusinessException 경보가 없거나 해제됐으면 {@code ALERT_NOT_FOUND}, 같은 출처·TEST·이미 묶인 경보면
-	 * {@code INVALID_INPUT}
+	 * 관리자가 두 수집 경보를 같은 사건으로 묶는다 (FR-019a, contracts/admin-sync.md 4절).
+	 * @throws BusinessException 경보가 없거나 해제됐으면 {@code ALERT_NOT_FOUND}, 같은 출처·TEST면 {@code INVALID_LINK}, 이미
+	 * 묶인 경보면 {@code ALREADY_LINKED}
 	 */
 	@Transactional
 	public Incident linkByAdmin(long alertId, long otherAlertId, long adminId) {
 		Alert first = activeAlert(alertId);
 		Alert second = activeAlert(otherAlertId);
-		if (otherSource(first.getSource()) != second.getSource() || first.getIncidentId() != null
-				|| second.getIncidentId() != null) {
-			throw new BusinessException(ErrorCode.INVALID_INPUT);
+		if (otherSource(first.getSource()) != second.getSource()) {
+			throw new BusinessException(ErrorCode.INVALID_LINK);
+		}
+		if (first.getIncidentId() != null || second.getIncidentId() != null) {
+			throw new BusinessException(ErrorCode.ALREADY_LINKED);
 		}
 		Incident incident = this.incidentRepository.save(Incident.byAdmin(adminId, OffsetDateTime.now(this.clock)));
 		first.linkIncident(incident.getId());
@@ -102,29 +104,20 @@ public class IncidentLinker {
 	}
 
 	/**
-	 * 관리자가 경보의 사건 연결을 푼다(FR-019a). 경보가 하나만 남는 사건은 지우고 남은 경보도 단독으로 돌린다. 수색 기록·제보는
-	 * 건드리지 않는다.
-	 * @throws BusinessException 경보가 없으면 {@code ALERT_NOT_FOUND}, 묶여 있지 않으면 {@code INVALID_INPUT}
+	 * 관리자가 사건 연결을 푼다 (FR-019a, contracts/admin-sync.md 5절). 묶인 경보를 모두 단독으로 돌리고 사건을 지운다. 경보와
+	 * 수색 기록·제보는 그대로다.
+	 * @throws BusinessException 사건이 없으면 {@code NOT_FOUND}
 	 */
 	@Transactional
-	public void unlink(long alertId) {
-		Alert alert = this.alertRepository.findById(alertId)
-			.orElseThrow(() -> new BusinessException(ErrorCode.ALERT_NOT_FOUND));
-		Long incidentId = alert.getIncidentId();
-		if (incidentId == null) {
-			throw new BusinessException(ErrorCode.INVALID_INPUT);
+	public void unlinkIncident(long incidentId) {
+		if (!this.incidentRepository.existsById(incidentId)) {
+			throw new BusinessException(ErrorCode.NOT_FOUND);
 		}
-		alert.unlinkIncident();
-		List<Alert> remaining = this.alertRepository.findByIncidentId(incidentId)
-			.stream()
-			.filter((other) -> !other.getId().equals(alertId))
-			.toList();
-		if (remaining.size() <= 1) {
-			remaining.forEach(Alert::unlinkIncident);
-			this.alertRepository.flush();
-			this.incidentRepository.deleteById(incidentId);
-		}
-		log.info("incident unlinked incidentId={} alertId={}", incidentId, alertId);
+		List<Alert> linked = this.alertRepository.findByIncidentId(incidentId);
+		linked.forEach(Alert::unlinkIncident);
+		this.alertRepository.flush();
+		this.incidentRepository.deleteById(incidentId);
+		log.info("incident unlinked incidentId={} alerts={}", incidentId, linked.size());
 	}
 
 	private Alert activeAlert(long alertId) {

@@ -47,9 +47,6 @@ public class AlertQueryService {
 	private static final EnumSet<AlertVisibility> CITIZEN_VISIBLE = EnumSet.copyOf(
 			EnumSet.allOf(AlertVisibility.class).stream().filter(AlertVisibility::isCitizenVisible).toList());
 
-	/** 새 수색 참여를 받는 visibility. {@link AlertVisibility#isJoinable()}와 같다. */
-	private static final EnumSet<AlertVisibility> JOINABLE = EnumSet.copyOf(
-			EnumSet.allOf(AlertVisibility.class).stream().filter(AlertVisibility::isJoinable).toList());
 
 	/** {@code sources}에 적는 순서. 연결된 사건의 대표는 안전Dream이다(research 3-5). */
 	private static final List<AlertSource> SOURCE_ORDER = List.of(AlertSource.SAFE182, AlertSource.DISASTER_SMS,
@@ -73,10 +70,12 @@ public class AlertQueryService {
 	}
 
 	/**
-	 * 진행 중이고 새 수색 참여를 받는 경보({@code PUBLIC})이면 {@code true}. 002 수색 시작이 쓴다(FR-018a).
+	 * 진행 중이고 새 수색 참여를 받는 경보({@code PUBLIC})이면 {@code true}. 002 수색 시작이 쓴다(FR-018a). 같은 사건에 진행 중
+	 * 안전Dream 경보가 있으면 그 경보(대표)도 참여를 받아야 한다(FR-018, tasks T060). 대표가 해제됐거나 연결이 풀리면 자기 공개
+	 * 상태만 본다. 대표가 공개여도 자기 경보가 검증 전이면 받지 않는다(FR-005a).
 	 */
 	public boolean isJoinable(long alertId) {
-		return this.alertRepository.existsByIdAndStatusAndVisibilityIn(alertId, AlertStatus.ACTIVE, JOINABLE);
+		return this.alertRepository.findById(alertId).filter(this::joinable).isPresent();
 	}
 
 	/**
@@ -99,6 +98,14 @@ public class AlertQueryService {
 	 */
 	public Optional<AlertSource> findActiveSource(long alertId) {
 		return this.alertRepository.findById(alertId).filter(Alert::isActive).map(Alert::getSource);
+	}
+
+	/**
+	 * 관제 화면용 진행 중 경보 전부(공개 여부 상관없이)를 최근 발령순으로, 실종자와 착의까지 읽는다(003 contracts/admin-sync.md
+	 * 1·2절). 관리자 API만 쓴다.
+	 */
+	public List<Alert> listActiveForAdmin() {
+		return this.alertRepository.findWithDetailsByStatus(AlertStatus.ACTIVE);
 	}
 
 	/**
@@ -137,7 +144,7 @@ public class AlertQueryService {
 	 */
 	public AlertDetailResponse getActiveDetail(long alertId) {
 		return this.alertRepository.findActiveWithDetailsByIdAndVisibilityIn(alertId, CITIZEN_VISIBLE)
-			.map((alert) -> AlertDetailResponse.of(alert, sourcesOf(alert)))
+			.map((alert) -> AlertDetailResponse.of(alert, sourcesOf(alert), joinable(alert)))
 			.orElseThrow(() -> new BusinessException(ErrorCode.ALERT_NOT_FOUND));
 	}
 
@@ -152,6 +159,20 @@ public class AlertQueryService {
 			.map(MissingPerson::getPhotoPath)
 			.flatMap((relative) -> this.photoStorage.find(relative)
 				.flatMap((path) -> mediaTypeOf(path).map((type) -> new AlertPhoto(path, type))));
+	}
+
+	/** 자기 공개 상태와, 묶여 있으면 대표(안전Dream)의 공개 상태까지 새 참여를 받는지 본다(T060). */
+	private boolean joinable(Alert alert) {
+		if (!alert.isJoinable()) {
+			return false;
+		}
+		if (alert.getIncidentId() == null || alert.getSource() == AlertSource.SAFE182) {
+			return true;
+		}
+		return this.alertRepository
+			.findFirstByIncidentIdAndSourceAndStatus(alert.getIncidentId(), AlertSource.SAFE182, AlertStatus.ACTIVE)
+			.map(Alert::isJoinable)
+			.orElse(true);
 	}
 
 	/**

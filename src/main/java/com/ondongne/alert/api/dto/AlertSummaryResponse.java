@@ -57,7 +57,7 @@ public record AlertSummaryResponse(long alertId, String source, @JsonProperty("i
 		return effective.stream().map(AlertSource::name).toList();
 	}
 
-	static Double toDouble(BigDecimal value) {
+	public static Double toDouble(BigDecimal value) {
 		return (value != null) ? value.doubleValue() : null;
 	}
 
