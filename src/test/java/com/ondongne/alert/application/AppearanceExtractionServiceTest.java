@@ -102,7 +102,7 @@ class AppearanceExtractionServiceTest extends PostgresTestBase {
 		released.countDown();
 
 		await().atMost(Duration.ofSeconds(5))
-			.until(() -> output.getAll().contains("alertId=" + alertId + " status=discarded"));
+			.until(() -> output.getAll().contains("alertId=" + alertId + " status=skipped_released"));
 		assertThat(row(alertId)).containsEntry("extract_status", "PENDING")
 			.containsEntry("top", null)
 			.containsEntry("model", null);
