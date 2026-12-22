@@ -34,11 +34,17 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 발령이 저장된 뒤 착의를 추출하고 원문과 대조해 저장한다 (FR-007~FR-010, FR-021). 추출이 실패해도 발령은 그대로다.
  *
  * <p>로그에는 경보 번호, 상태, 소요 시간, 모델만 남긴다 (research 1-8).
+ *
+ * <p>결과 저장 트랜잭션은 경보 행을 {@code FOR UPDATE}로 다시 읽는다. 이미 해제됐으면 착의, 실종자 항목, 목격 장소를 쓰지 않고
+ * 좌표 다시 찾기도 알리지 않으며 {@code skipped_released}로 남긴다(005 research 5, FR-015).
  */
 @Service
 public class AppearanceExtractionService {
 
 	private static final Logger log = LoggerFactory.getLogger(AppearanceExtractionService.class);
+
+	/** 저장 트랜잭션에서 경보가 이미 해제돼 있어 아무것도 쓰지 않았다는 표시(005 research 5). */
+	private static final int SKIPPED_RELEASED = -1;
 
 	private final AlertRepository alertRepository;
 
@@ -77,17 +83,33 @@ public class AppearanceExtractionService {
 		Extraction extraction = extractSafely(alertId);
 		ValidatedAppearance result = (extraction != null) ? extraction.appearance() : null;
 		Integer updated = this.newTransaction.execute((status) -> {
+			// 005 research 5: 해제 확정과 같은 경보 행을 잠가 순서를 정한다. 해제가 먼저 커밋됐으면 아무것도 쓰지 않는다
+			Alert alert = this.alertRepository.findByIdForUpdate(alertId).orElse(null);
+			if (alert == null) {
+				return 0;
+			}
+			if (alert.getStatus() == AlertStatus.RELEASED) {
+				return SKIPPED_RELEASED;
+			}
 			OffsetDateTime now = OffsetDateTime.now(this.clock);
 			int rows = (result != null)
 					? this.appearanceRepository.completeIfPending(alertId, result, this.extractor.model(), now)
 					: this.appearanceRepository.failIfPending(alertId, this.extractor.model(), now);
 			if (rows > 0 && extraction != null && extraction.person() != null) {
-				fillPerson(alertId, extraction.person());
+				fillPerson(alert, extraction.person());
 			}
 			return rows;
 		});
-		String outcome = (updated == null || updated == 0) ? "discarded"
-				: ((result != null) ? ExtractStatus.SUCCESS : ExtractStatus.FAILED).name();
+		String outcome;
+		if (updated != null && updated == SKIPPED_RELEASED) {
+			outcome = "skipped_released";
+		}
+		else if (updated == null || updated == 0) {
+			outcome = "discarded";
+		}
+		else {
+			outcome = ((result != null) ? ExtractStatus.SUCCESS : ExtractStatus.FAILED).name();
+		}
 		log.info("appearance extraction alertId={} status={} elapsedMs={} model={}", alertId, outcome,
 				(System.nanoTime() - started) / 1_000_000, this.extractor.model());
 	}
@@ -127,17 +149,14 @@ public class AppearanceExtractionService {
 	 * 비어 있는 실종자 항목과 장소만 채운다(003 contracts/appearance-extraction-delta.md 3절). 안전Dream 출처 값은 덮어쓰지
 	 * 않는다. 이름은 가린 값이다. 대략 위치 경보에 장소를 넣었으면 그 장소로 좌표를 다시 찾게 알린다(003 T061).
 	 */
-	private void fillPerson(long alertId, ValidatedPerson person) {
-		this.alertRepository.findById(alertId).ifPresent((alert) -> {
-			if (alert.fillLastSeenAddr(person.lastSeenPlace())
-					&& alert.getCoordPrecision() == CoordPrecision.REGION) {
-				this.events.publishEvent(new LastSeenPlaceFilledEvent(alertId, alert.getLastSeenAddr()));
-			}
-			MissingPerson missingPerson = alert.getMissingPerson();
-			if (missingPerson != null) {
-				missingPerson.fillUnknown(person.nameMasked(), person.gender(), person.age());
-			}
-		});
+	private void fillPerson(Alert alert, ValidatedPerson person) {
+		if (alert.fillLastSeenAddr(person.lastSeenPlace()) && alert.getCoordPrecision() == CoordPrecision.REGION) {
+			this.events.publishEvent(new LastSeenPlaceFilledEvent(alert.getId(), alert.getLastSeenAddr()));
+		}
+		MissingPerson missingPerson = alert.getMissingPerson();
+		if (missingPerson != null) {
+			missingPerson.fillUnknown(person.nameMasked(), person.gender(), person.age());
+		}
 	}
 
 	private static ValidatedAppearance withRejected(ValidatedAppearance a, List<String> more) {
