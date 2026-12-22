@@ -13,6 +13,7 @@ import org.springframework.test.web.servlet.ResultActions;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -130,6 +131,39 @@ class ReleaseHistoryApiTest extends ReleaseTestSupport {
 	}
 
 	/** 해제 API로 해제한 뒤 해제 시각만 옮긴다. 해제 번호를 돌려준다. */
+	@Test
+	@DisplayName("T048: 실패했다가 다시 시도로 끝난 단계는 DONE이어도 lastError가 남고, 실패한 적 없는 단계는 null이다")
+	void recoveredStepKeepsLastError() throws Exception {
+		String admin = login("ADMIN");
+		long alertId = insertPublicAlert("DISASTER_SMS", "T048-recovered");
+		long releaseId = releaseAt(alertId, admin, FUTURE.plus(3, ChronoUnit.HOURS));
+		// SEARCH 단계가 한 번 실패해 재시도 필요가 된 상태로 만든다
+		this.jdbc.update("""
+				UPDATE release_purge_steps SET status = 'FAILED', last_error = 'IllegalStateException'
+				WHERE release_id = ? AND domain = 'SEARCH'
+				""", releaseId);
+		this.jdbc.update("UPDATE alert_releases SET purge_status = 'RETRY_NEEDED' WHERE release_id = ?", releaseId);
+
+		// 관리자 다시 시도로 SEARCH가 성공한다
+		this.mockMvc.perform(withToken(post("/api/admin/releases/" + releaseId + "/retry"), admin))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.purgeStatus").value("VERIFYING"));
+
+		JsonNode item = historyOk("?size=1", admin).get("items").get(0);
+		assertThat(item.get("releaseId").asLong()).isEqualTo(releaseId);
+		assertThat(item.get("steps").size()).isEqualTo(4);
+		for (JsonNode step : item.get("steps")) {
+			String domain = step.get("domain").asString();
+			assertThat(step.get("status").asString()).as(domain).isEqualTo("DONE");
+			if (domain.equals("SEARCH")) {
+				assertThat(step.get("lastError").asString()).isEqualTo("IllegalStateException");
+			}
+			else {
+				assertThat(step.get("lastError").isNull()).as(domain).isTrue();
+			}
+		}
+	}
+
 	private long releaseAt(long alertId, String admin, Instant releasedAt) throws Exception {
 		releaseOk(alertId, "FOUND", admin);
 		long releaseId = this.jdbc.queryForObject("SELECT release_id FROM alert_releases WHERE alert_id = ?",

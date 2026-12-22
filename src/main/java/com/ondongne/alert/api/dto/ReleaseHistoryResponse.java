@@ -34,7 +34,10 @@ public record ReleaseHistoryResponse(List<Item> items, int page, int size, long 
 
 	}
 
-	/** 도메인별 파기 결과. {@code lastError}는 예외의 짧은 클래스 이름뿐이다. */
+	/**
+	 * 도메인별 파기 결과. {@code lastError}는 예외의 짧은 클래스 이름뿐이다. {@code status}가 {@code DONE}인데
+	 * {@code lastError}가 있으면 실패한 뒤 재시도로 끝난 도메인이다.
+	 */
 	public record Step(String domain, String status, int deletedCount, int attempts, OffsetDateTime lastAttemptAt,
 			String lastError) {
 

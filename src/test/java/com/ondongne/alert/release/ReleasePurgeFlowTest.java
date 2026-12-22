@@ -123,6 +123,12 @@ class ReleasePurgeFlowTest extends ReleaseTestSupport {
 		assertThat(release.get("next_attempt_at")).isNull();
 		// 재시도와 확인 파기에서는 통지를 다시 보내지 않는다
 		assertThat(notified).hasValue(1);
+		// 완료 뒤에도 실패했던 도메인을 알 수 있게 마지막 실패 이름이 남는다(T048, US4/AC2). 실패한 적 없는 도메인은 비어 있다
+		assertThat(stepStatus(releaseId, PurgeDomain.SEARCH)).isEqualTo("DONE");
+		assertThat(stepError(releaseId, PurgeDomain.SEARCH)).isEqualTo("IllegalStateException");
+		assertThat(stepError(releaseId, PurgeDomain.ALERT)).isNull();
+		assertThat(stepError(releaseId, PurgeDomain.DENSITY)).isNull();
+		assertThat(stepError(releaseId, PurgeDomain.REPORT)).isNull();
 
 		// 7. 완료된 해제는 다시 돌려도 그대로다
 		assertThat(runner(searchFails, brokenPublisher).runOnce(releaseId, done.plusMinutes(1)))
