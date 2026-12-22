@@ -18,6 +18,13 @@
 #   && docker compose -f compose.prod.yaml exec nginx nginx -s reload
 set -euo pipefail
 
+# 동시 배포 실행(CI 또는 수동 SSH)이 ./deploy/www 교체나 docker compose에서 경합하지 않도록 직렬화한다
+if command -v flock >/dev/null 2>&1; then
+  exec 9>/tmp/ondongne-deploy.lock
+  echo "[lock] 배포 잠금 대기 중 (/tmp/ondongne-deploy.lock)"
+  flock -w 600 9
+fi
+
 cd "$(dirname "$0")/.."
 FRONTEND_DIR="${FRONTEND_DIR:-../frontend}"
 
