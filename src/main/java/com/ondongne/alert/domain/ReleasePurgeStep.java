@@ -19,7 +19,8 @@ import org.hibernate.type.SqlTypes;
  * 해제 한 건의 도메인별 파기 결과 (005 data-model.md {@code release_purge_steps}). 해제마다 네 행을 만든다.
  *
  * <p>{@code detail}에는 숫자와 고정 이름만, {@code last_error}에는 예외의 짧은 클래스 이름만 넣는다. 예외 메시지는 경로나
- * 값이 섞일 수 있어 저장하지 않는다(research 8, FR-019).
+ * 값이 섞일 수 있어 저장하지 않는다(research 8, FR-019). {@code last_error}는 성공한 뒤에도 비우지 않는다. 그래야 재시도를
+ * 거쳐 완료된 해제도 이력에서 어느 도메인이 실패했었는지 알 수 있다(FR-018, US4/AC2).
  *
  * <p>상태 전이(data-model.md 3장): {@code PENDING} → {@code DONE}/{@code FAILED}, {@code FAILED} → 재시도에서
  * {@code DONE}/{@code FAILED}. 확인 파기는 {@code DONE} 단계를 다시 불러 건수만 더하고, 실패하면 {@code FAILED}로 바꾼다.
@@ -81,7 +82,8 @@ public class ReleasePurgeStep {
 	}
 
 	/**
-	 * 단계 실행이 성공했다. 건수를 누적하고 {@code DONE}으로 바꾼다. 확인 파기에서 다시 부를 때도 쓴다.
+	 * 단계 실행이 성공했다. 건수를 누적하고 {@code DONE}으로 바꾼다. 확인 파기에서 다시 부를 때도 쓴다. 전에 실패했으면
+	 * 그 실패 이름({@code lastError})은 남긴다.
 	 * @param deleted 이번 시도에서 지운 건수
 	 * @param detail {@code 이름=숫자} 꼴 내역. 비어 있을 수 있다
 	 * @throws IllegalArgumentException 건수가 음수이거나 내역이 정해진 꼴이 아닐 때
@@ -99,7 +101,6 @@ public class ReleasePurgeStep {
 		this.deletedCount = Math.addExact(this.deletedCount, deleted);
 		this.detail = (detail == null || detail.isEmpty()) ? null : detail;
 		this.status = StepStatus.DONE;
-		this.lastError = null;
 	}
 
 	/**
