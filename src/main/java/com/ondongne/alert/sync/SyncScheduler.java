@@ -1,5 +1,7 @@
 package com.ondongne.alert.sync;
 
+import java.time.Clock;
+import java.time.OffsetDateTime;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.function.Function;
@@ -35,14 +37,20 @@ public class SyncScheduler implements SchedulingConfigurer {
 
 	private final SyncCallCleanup cleanup;
 
+	private final ExpiryChecker expiryChecker;
+
+	private final Clock clock;
+
 	/** 수집기가 아직 하나도 없어도 올라오도록 {@link ObjectProvider}로 받는다. */
 	public SyncScheduler(SyncProperties properties, ObjectProvider<SourceCollector> collectors,
-			SyncCallCleanup cleanup) {
+			SyncCallCleanup cleanup, ExpiryChecker expiryChecker, Clock clock) {
 		this.properties = properties;
 		this.collectors = collectors.orderedStream()
 			.collect(Collectors.toMap(SourceCollector::source, Function.identity(), (a, b) -> a,
 					() -> new EnumMap<>(AlertSource.class)));
 		this.cleanup = cleanup;
+		this.expiryChecker = expiryChecker;
+		this.clock = clock;
 	}
 
 	@Override
@@ -58,8 +66,17 @@ public class SyncScheduler implements SchedulingConfigurer {
 		registrar.addFixedDelayTask(this::purge, SyncCallCleanup.INTERVAL);
 	}
 
-	/** 한 출처를 한 번 수집한다. 예외는 여기서 끊어 다음 주기와 다른 출처에 번지지 않게 한다. */
+	/**
+	 * 한 출처를 한 번 수집한다. 먼저 표시 기한이 지난 경보를 숨긴다(T036). 예외는 여기서 끊어 다음 주기와 다른 출처에 번지지 않게
+	 * 한다.
+	 */
 	void run(AlertSource source) {
+		try {
+			this.expiryChecker.hideExpired(OffsetDateTime.now(this.clock));
+		}
+		catch (RuntimeException ex) {
+			log.warn("alert expiry failed type={}", ex.getClass().getSimpleName());
+		}
 		SourceCollector collector = this.collectors.get(source);
 		if (collector == null) {
 			log.debug("sync skipped: no collector for {}", source);

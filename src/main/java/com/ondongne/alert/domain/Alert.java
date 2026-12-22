@@ -171,10 +171,6 @@ public class Alert {
 		this.releasedAt = releasedAt;
 	}
 
-	/** 출처 응답에서 다시 확인했다(research 1-5). 누락 횟수는 US3 누락 계산이 고친다. */
-	public void seenInSource(OffsetDateTime at) {
-		this.lastSeenInSourceAt = at;
-	}
 
 	/**
 	 * 장소가 비어 있을 때만 착의 추출이 원문에서 찾은 장소를 넣는다(contracts/appearance-extraction-delta.md 3절). 좌표는
@@ -184,6 +180,16 @@ public class Alert {
 		if (this.lastSeenAddr == null && place != null && !place.isBlank() && place.strip().length() <= 200) {
 			this.lastSeenAddr = place.strip();
 		}
+	}
+
+	/** 사건에 묶는다(FR-019). 수색 기록은 경보 번호에 걸려 있어 그대로다. */
+	public void linkIncident(Long incidentId) {
+		this.incidentId = incidentId;
+	}
+
+	/** 사건 연결을 푼다(FR-019a). 수색 기록은 건드리지 않는다. */
+	public void unlinkIncident() {
+		this.incidentId = null;
 	}
 
 	public boolean isActive() {

@@ -28,7 +28,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * (research 1-5, FR-004·005·007). 건마다 새 트랜잭션을 열어 한 건의 실패가 다른 건을 막지 않는다.
  * <ul>
  * <li>새 경보의 {@code visibility}는 출처가 검증됐으면 {@code PUBLIC}, 아니면 {@code PENDING_REVIEW}다</li>
- * <li>해제된 경보는 다시 살리지 않는다(FR-020)</li>
+ * <li>해제된 경보는 다시 살리지 않는다. 기존 행은 {@code status = ACTIVE} 조건을 단 갱신으로만 고친다(FR-020)</li>
+ * <li>새 경보마다 다른 출처 경보와 다섯 가지가 모두 같으면 사건으로 묶는다({@link IncidentLinker})</li>
  * <li>유일 키나 원문이 없는 건은 등록하지 않는다({@code skipped_invalid_count})</li>
  * <li>새 경보마다 001 착의 추출을 한 번 부른다({@link AlertIssuedEvent})</li>
  * </ul>
@@ -59,18 +60,21 @@ public class CollectedAlertUpserter {
 
 	private final ApplicationEventPublisher events;
 
+	private final IncidentLinker incidentLinker;
+
 	private final TransactionTemplate newTransaction;
 
 	private final Clock clock;
 
 	public CollectedAlertUpserter(AlertRepository alertRepository, MissingPersonRepository missingPersonRepository,
 			AppearanceRepository appearanceRepository, PhotoFetcher photoFetcher, ApplicationEventPublisher events,
-			PlatformTransactionManager transactionManager, Clock clock) {
+			IncidentLinker incidentLinker, PlatformTransactionManager transactionManager, Clock clock) {
 		this.alertRepository = alertRepository;
 		this.missingPersonRepository = missingPersonRepository;
 		this.appearanceRepository = appearanceRepository;
 		this.photoFetcher = photoFetcher;
 		this.events = events;
+		this.incidentLinker = incidentLinker;
 		this.clock = clock;
 		this.newTransaction = new TransactionTemplate(transactionManager);
 		this.newTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -95,6 +99,7 @@ public class CollectedAlertUpserter {
 			// 문자에는 실종 일시·이름·성별·나이 칸이 없다. 이름·성별·나이·장소는 착의 추출이 원문 대조를 거쳐 채운다(T024)
 			MissingPerson person = this.missingPersonRepository.save(MissingPerson.of(alert, null, null, null, null));
 			this.appearanceRepository.save(Appearance.pending(person));
+			this.incidentLinker.linkIfMatching(alert, person);
 			this.events.publishEvent(new AlertIssuedEvent(alert.getId()));
 			return Outcome.CREATED;
 		});
@@ -130,16 +135,20 @@ public class CollectedAlertUpserter {
 				.save(MissingPerson.of(alert, missingAt, nameMasked, person.gender(), person.age()));
 			this.appearanceRepository.save(Appearance.pending(saved));
 			this.photoFetcher.store(alert.getId(), person.photoBase64()).ifPresent(saved::attachPhoto);
+			this.incidentLinker.linkIfMatching(alert, saved);
 			this.events.publishEvent(new AlertIssuedEvent(alert.getId()));
 			return Outcome.CREATED;
 		});
 	}
 
-	private static Outcome touch(Alert alert, OffsetDateTime now) {
-		if (!alert.isActive()) {
+	/**
+	 * 진행 중인 행만 확인 시각을 고친다(T034, FR-020). 조건을 단 갱신이라 읽은 뒤 다른 기능이 해제해도 되살리지 않고, 해제된 경보는
+	 * {@code skipped_released_count}로 센다.
+	 */
+	private Outcome touch(Alert alert, OffsetDateTime now) {
+		if (!alert.isActive() || this.alertRepository.touchIfActive(alert.getId(), now) == 0) {
 			return Outcome.SKIPPED_RELEASED;
 		}
-		alert.seenInSource(now);
 		return Outcome.UPDATED;
 	}
 

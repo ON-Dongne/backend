@@ -64,6 +64,9 @@ class CollectedAlertSeparationTest extends SyncTestSupport {
 	CollectedAlertUpserter upserter;
 
 	@Autowired
+	MissTracker missTracker;
+
+	@Autowired
 	SyncCallRecorder recorder;
 
 	@Autowired
@@ -282,20 +285,10 @@ class CollectedAlertSeparationTest extends SyncTestSupport {
 	private Safe182Collector safe182Collector(MockSources sources) {
 		SyncProperties properties = keyedProperties();
 		return new Safe182Collector(new Safe182Client(sources.clients(), properties, this.jsonMapper, this.clock),
-				this.upserter, this.recorder, this.sourceStateService, properties, this.clock);
+				this.upserter, this.missTracker, this.recorder, this.sourceStateService, properties, this.clock);
 	}
 
-	private static SyncProperties keyedProperties() {
-		SyncProperties properties = new SyncProperties();
-		properties.getDisasterSms().setServiceKey("test-key");
-		properties.getSafe182().setEsntlId("test-id");
-		properties.getSafe182().setAuthKey("test-key");
-		return properties;
-	}
 
-	private static void respondJson(MockRestServiceServer server, String json) {
-		server.expect(anything()).andRespond(withSuccess(json, MediaType.APPLICATION_JSON));
-	}
 
 	/** 고정 문자 응답의 발송 날짜를 오늘로 바꾼다. */
 	private String todaySms() {

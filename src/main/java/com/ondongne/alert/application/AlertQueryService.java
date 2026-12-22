@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import com.ondongne.alert.api.dto.AlertDetailResponse;
 import com.ondongne.alert.api.dto.AlertSummaryResponse;
@@ -102,6 +104,10 @@ public class AlertQueryService {
 	/**
 	 * 진행 중 공개 경보 목록 (FR-013, FR-014, 003 contracts/alerts-delta.md 1절).
 	 *
+	 * <p>같은 사건에 묶인 경보는 한 장으로 나오고 대표는 안전Dream 경보다. 사건에 진행 중 안전Dream 경보가 있으면 다른 출처 경보는
+	 * 목록에서 빠지고, 카드가 보일지는 대표의 {@code visibility}를 따른다(FR-018, research 3-5). 안전Dream 경보가 해제돼 사건에
+	 * 남지 않았으면 남은 경보가 자기 카드로 나온다.
+	 *
 	 * <p>위치가 있으면 마지막 목격 지점까지 직선거리가 {@code radiusKm} 이하인 경보만 가까운 순으로 주고, 좌표를 모르는
 	 * ({@code coordPrecision = NONE}) 경보는 뺀다. 위치가 없으면 진행 중 공개 경보 전체를 최근 발령순으로 주며
 	 * {@code distanceKm}는 {@code null}이다. 반경 판정과 정렬은 반올림 전 거리로 한다.
@@ -109,7 +115,8 @@ public class AlertQueryService {
 	 * @param radiusKm 1, 2, 3, 5 중 하나(컨트롤러가 검증). 위치가 없으면 쓰지 않는다
 	 */
 	public List<AlertSummaryResponse> listActive(Location location, int radiusKm) {
-		List<Alert> active = this.alertRepository.findActiveWithDetailsByVisibility(AlertVisibility.PUBLIC);
+		List<Alert> active = representativesOnly(
+				this.alertRepository.findActiveWithDetailsByVisibility(AlertVisibility.PUBLIC));
 		if (location == null) {
 			return active.stream().map((alert) -> AlertSummaryResponse.of(alert, null, sourcesOf(alert))).toList();
 		}
@@ -145,6 +152,24 @@ public class AlertQueryService {
 			.map(MissingPerson::getPhotoPath)
 			.flatMap((relative) -> this.photoStorage.find(relative)
 				.flatMap((path) -> mediaTypeOf(path).map((type) -> new AlertPhoto(path, type))));
+	}
+
+	/**
+	 * 사건에 묶인 경보 중 대표(안전Dream)가 아닌 것을 뺀다. 대표가 숨김이라 목록에 없어도 다른 출처 경보로 대신 보이지 않는다.
+	 */
+	private List<Alert> representativesOnly(List<Alert> alerts) {
+		Set<Long> incidentIds = alerts.stream()
+			.filter((alert) -> alert.getIncidentId() != null && alert.getSource() != AlertSource.SAFE182)
+			.map(Alert::getIncidentId)
+			.collect(Collectors.toSet());
+		if (incidentIds.isEmpty()) {
+			return alerts;
+		}
+		Set<Long> represented = Set.copyOf(this.alertRepository.findIncidentIdsWithActiveSafe182(incidentIds));
+		return alerts.stream()
+			.filter((alert) -> alert.getIncidentId() == null || alert.getSource() == AlertSource.SAFE182
+					|| !represented.contains(alert.getIncidentId()))
+			.toList();
 	}
 
 	/**

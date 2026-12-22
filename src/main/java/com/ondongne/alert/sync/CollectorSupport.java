@@ -22,6 +22,8 @@ final class CollectorSupport {
 
 		int skippedInvalid;
 
+		int missed;
+
 		void add(CollectedAlertUpserter.Outcome outcome) {
 			switch (outcome) {
 				case CREATED -> this.created++;
@@ -34,7 +36,7 @@ final class CollectorSupport {
 		}
 
 		SyncCounts counts() {
-			return new SyncCounts(this.received, this.matched, this.created, this.updated, this.skippedReleased, 0,
+			return new SyncCounts(this.received, this.matched, this.created, this.updated, this.skippedReleased, this.missed,
 					this.skippedInvalid);
 		}
 
