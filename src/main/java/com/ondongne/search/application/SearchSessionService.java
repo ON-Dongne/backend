@@ -91,6 +91,15 @@ public class SearchSessionService {
 			purgeIfOfficiallyReleased(alertId);
 			throw new BusinessException(ErrorCode.ALERT_NOT_FOUND);
 		}
+		// 003 수집 경보: 검증 전 경보는 없는 경보와 같게 거부하고, 숨긴 경보는 새 참여만 막는다.
+		// 이미 이 경보를 수색 중이면 이어하기는 그대로 둔다 (003 contracts/alerts-delta.md 3절, FR-005a·FR-018a)
+		if (!this.alertQueryService.isCitizenVisible(alertId)) {
+			throw new BusinessException(ErrorCode.ALERT_NOT_FOUND);
+		}
+		boolean resumingThisAlert = preExisting.isPresent() && preExisting.get().getAlertId() == alertId;
+		if (!resumingThisAlert && !this.alertQueryService.isJoinable(alertId)) {
+			throw new BusinessException(ErrorCode.ALERT_NOT_JOINABLE);
+		}
 
 		try {
 			return this.transactionTemplate.execute((status) -> doStartOrResume(userId, alertId));

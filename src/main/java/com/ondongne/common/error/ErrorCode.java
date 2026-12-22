@@ -22,6 +22,8 @@ public enum ErrorCode {
 	ALREADY_SEARCHING(HttpStatus.CONFLICT, "이미 다른 경보를 수색 중입니다."),
 	SESSION_ENDED(HttpStatus.CONFLICT, "이미 종료된 수색입니다."),
 	ALERT_RELEASED(HttpStatus.CONFLICT, "종료되었거나 해제된 경보입니다."),
+	/** 상세는 보이지만 새 수색 참여를 받지 않는 숨긴 수집 경보 (003 contracts/alerts-delta.md 3절). */
+	ALERT_NOT_JOINABLE(HttpStatus.CONFLICT, "현재 새 참여를 받지 않는 경보입니다."),
 	PAYLOAD_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "업로드할 수 있는 크기를 넘었습니다."),
 	INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "잠시 후 다시 시도해 주세요.");
 
