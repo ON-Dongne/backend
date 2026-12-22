@@ -78,7 +78,8 @@ class SyncFoundationTest extends SyncTestSupport {
 		}
 		SourceState afterFailure = this.sourceStateService.get(AlertSource.SAFE182);
 		assertThat(afterFailure.getConsecutiveFailures()).isEqualTo(1);
-		assertThat(afterFailure.getUnverifiedReason()).isEqualTo(UnverifiedReason.SOURCE_DOWN);
+		// SOURCE_DOWN은 연속 3회째부터다(T028)
+		assertThat(afterFailure.getUnverifiedReason()).isEqualTo(UnverifiedReason.NO_DATA_YET);
 
 		String body = sources.clients().safe182().get().uri("/list").retrieve().body(String.class);
 		assertThat(body).contains("\"list\"");
@@ -99,13 +100,19 @@ class SyncFoundationTest extends SyncTestSupport {
 	}
 
 	@Test
-	@DisplayName("401·403은 KEY_INVALID, 관리자가 남긴 MAPPING_WRONG은 호출 결과로 바뀌지 않는다")
+	@DisplayName("401·403은 KEY_INVALID, 장애는 연속 3회째에 SOURCE_DOWN, 관리자가 남긴 MAPPING_WRONG은 호출 결과로 바뀌지 않는다")
 	void reasonRules() {
-		assertThat(SourceStateService.nextReason(UnverifiedReason.NO_DATA_YET, SyncResult.HTTP_ERROR, "401"))
+		assertThat(SourceStateService.nextReason(UnverifiedReason.NO_DATA_YET, SyncResult.HTTP_ERROR, "401", 1))
 			.isEqualTo(UnverifiedReason.KEY_INVALID);
-		assertThat(SourceStateService.nextReason(UnverifiedReason.NO_DATA_YET, SyncResult.TIMEOUT, null))
+		assertThat(SourceStateService.nextReason(UnverifiedReason.NO_DATA_YET, SyncResult.TIMEOUT, null, 2))
+			.isEqualTo(UnverifiedReason.NO_DATA_YET);
+		assertThat(SourceStateService.nextReason(UnverifiedReason.KEY_PENDING, SyncResult.TIMEOUT, null, 1))
+			.isEqualTo(UnverifiedReason.NO_DATA_YET);
+		assertThat(SourceStateService.nextReason(UnverifiedReason.KEY_INVALID, SyncResult.TIMEOUT, null, 2))
+			.isEqualTo(UnverifiedReason.KEY_INVALID);
+		assertThat(SourceStateService.nextReason(UnverifiedReason.NO_DATA_YET, SyncResult.TIMEOUT, null, 3))
 			.isEqualTo(UnverifiedReason.SOURCE_DOWN);
-		assertThat(SourceStateService.nextReason(UnverifiedReason.MAPPING_WRONG, SyncResult.OK, "00"))
+		assertThat(SourceStateService.nextReason(UnverifiedReason.MAPPING_WRONG, SyncResult.OK, "00", 0))
 			.isEqualTo(UnverifiedReason.MAPPING_WRONG);
 	}
 

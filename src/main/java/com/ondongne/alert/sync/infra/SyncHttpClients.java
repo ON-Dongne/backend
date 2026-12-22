@@ -32,8 +32,12 @@ public class SyncHttpClients {
 	private static final Logger log = LoggerFactory.getLogger(SyncHttpClients.class);
 
 	/** 값을 가리는 쿼리 파라미터 이름(소문자). 공공 API 키 이름이 확정되면 여기에 더한다. */
-	static final Set<String> SECRET_PARAMS = Set.of("servicekey", "service_key", "esntlid", "authkey", "auth_key",
-			"apikey", "api_key", "key");
+	/**
+	 * 로그에 값을 그대로 남겨도 되는 쿼리 파라미터(쪽 번호·건수·형식·조회 날짜). 그 밖의 값은 키, 주소 검색어, 좌표일 수 있어 모두
+	 * 가린다(FR-009, SC-005).
+	 */
+	static final Set<String> LOGGABLE_PARAMS = Set.of("pageno", "numofrows", "returntype", "crtdt", "page", "size",
+			"rowsize");
 
 	private static final Pattern QUERY_PARAM = Pattern.compile("([^&=]+)=([^&]*)");
 
@@ -90,7 +94,7 @@ public class SyncHttpClients {
 	}
 
 	/**
-	 * 로그용 주소. 쿼리의 키 파라미터 값을 {@code ***}로 바꾼다. 경로·호스트는 그대로 둔다.
+	 * 로그용 주소. {@link #LOGGABLE_PARAMS}가 아닌 쿼리 값(키, 검색어, 좌표 등)을 {@code ***}로 바꾼다. 경로·호스트는 그대로 둔다.
 	 */
 	public static String masked(URI uri) {
 		String query = uri.getRawQuery();
@@ -102,7 +106,7 @@ public class SyncHttpClients {
 		StringBuilder out = new StringBuilder();
 		while (matcher.find()) {
 			String name = matcher.group(1);
-			String value = SECRET_PARAMS.contains(name.toLowerCase(Locale.ROOT)) ? "***" : matcher.group(2);
+			String value = LOGGABLE_PARAMS.contains(name.toLowerCase(Locale.ROOT)) ? matcher.group(2) : "***";
 			matcher.appendReplacement(out, Matcher.quoteReplacement(name + "=" + value));
 		}
 		matcher.appendTail(out);

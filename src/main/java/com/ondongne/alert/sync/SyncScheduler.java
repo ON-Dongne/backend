@@ -1,6 +1,5 @@
 package com.ondongne.alert.sync;
 
-import java.time.Duration;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.function.Function;
@@ -30,22 +29,20 @@ public class SyncScheduler implements SchedulingConfigurer {
 
 	private static final Logger log = LoggerFactory.getLogger(SyncScheduler.class);
 
-	private static final Duration PURGE_INTERVAL = Duration.ofDays(1);
-
 	private final SyncProperties properties;
 
 	private final Map<AlertSource, SourceCollector> collectors;
 
-	private final SyncCallRecorder recorder;
+	private final SyncCallCleanup cleanup;
 
 	/** 수집기가 아직 하나도 없어도 올라오도록 {@link ObjectProvider}로 받는다. */
 	public SyncScheduler(SyncProperties properties, ObjectProvider<SourceCollector> collectors,
-			SyncCallRecorder recorder) {
+			SyncCallCleanup cleanup) {
 		this.properties = properties;
 		this.collectors = collectors.orderedStream()
 			.collect(Collectors.toMap(SourceCollector::source, Function.identity(), (a, b) -> a,
 					() -> new EnumMap<>(AlertSource.class)));
-		this.recorder = recorder;
+		this.cleanup = cleanup;
 	}
 
 	@Override
@@ -58,7 +55,7 @@ public class SyncScheduler implements SchedulingConfigurer {
 
 		registrar.addFixedDelayTask(() -> run(AlertSource.DISASTER_SMS), this.properties.getDisasterSms().getInterval());
 		registrar.addFixedDelayTask(() -> run(AlertSource.SAFE182), this.properties.getSafe182().getInterval());
-		registrar.addFixedDelayTask(this::purge, PURGE_INTERVAL);
+		registrar.addFixedDelayTask(this::purge, SyncCallCleanup.INTERVAL);
 	}
 
 	/** 한 출처를 한 번 수집한다. 예외는 여기서 끊어 다음 주기와 다른 출처에 번지지 않게 한다. */
@@ -78,8 +75,7 @@ public class SyncScheduler implements SchedulingConfigurer {
 
 	void purge() {
 		try {
-			int removed = this.recorder.purgeExpired();
-			log.info("sync call records purged count={}", removed);
+			this.cleanup.purge();
 		}
 		catch (RuntimeException ex) {
 			log.warn("sync call purge failed type={}", ex.getClass().getSimpleName());

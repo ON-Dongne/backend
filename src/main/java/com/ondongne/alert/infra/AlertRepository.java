@@ -1,5 +1,6 @@
 package com.ondongne.alert.infra;
 
+import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -10,6 +11,7 @@ import com.ondongne.alert.domain.AlertStatus;
 import com.ondongne.alert.domain.AlertVisibility;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -84,6 +86,28 @@ public interface AlertRepository extends JpaRepository<Alert, Long> {
 	Optional<Alert> findBySourceAndSafe182Id(AlertSource source, String safe182Id);
 
 	boolean existsByIdAndStatusAndVisibilityIn(Long id, AlertStatus status, Collection<AlertVisibility> visibilities);
+
+	/**
+	 * 출처 검증 때 그 출처의 진행 중 대기 경보 중 표시 기한이 지난 것을 {@code HIDDEN_EXPIRED}로 바꾼다(research 4절,
+	 * data-model.md 3절). {@link #publishPending}보다 먼저 부른다.
+	 */
+	@Modifying(flushAutomatically = true, clearAutomatically = true)
+	@Query("""
+			update Alert a set a.visibility = com.ondongne.alert.domain.AlertVisibility.HIDDEN_EXPIRED
+			where a.source = :source and a.status = com.ondongne.alert.domain.AlertStatus.ACTIVE
+			  and a.visibility = com.ondongne.alert.domain.AlertVisibility.PENDING_REVIEW
+			  and a.expiresAt is not null and a.expiresAt <= :now
+			""")
+	int hidePendingExpired(@Param("source") AlertSource source, @Param("now") OffsetDateTime now);
+
+	/** 출처 검증 때 그 출처의 진행 중 대기 경보를 모두 {@code PUBLIC}으로 바꾼다(research 4절). */
+	@Modifying(flushAutomatically = true, clearAutomatically = true)
+	@Query("""
+			update Alert a set a.visibility = com.ondongne.alert.domain.AlertVisibility.PUBLIC
+			where a.source = :source and a.status = com.ondongne.alert.domain.AlertStatus.ACTIVE
+			  and a.visibility = com.ondongne.alert.domain.AlertVisibility.PENDING_REVIEW
+			""")
+	int publishPending(@Param("source") AlertSource source);
 
 	/** FR-006a: 진행 중인 시드 경보가 있는지. */
 	boolean existsBySeedTrueAndStatus(AlertStatus status);

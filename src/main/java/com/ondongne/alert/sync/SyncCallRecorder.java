@@ -28,9 +28,6 @@ public class SyncCallRecorder {
 
 	private static final Logger log = LoggerFactory.getLogger(SyncCallRecorder.class);
 
-	/** 호출 기록 보관 기간. */
-	static final int RETENTION_DAYS = 30;
-
 	private final SyncCallRepository repository;
 
 	private final SourceStateService sourceStateService;
@@ -87,12 +84,6 @@ public class SyncCallRecorder {
 		log.info("sync call source={} result={} code={} received={} matched={} created={} updated={}", source, result,
 				code, counts.received(), counts.matched(), counts.created(), counts.updated());
 		return call;
-	}
-
-	/** 보관 기간이 지난 호출 기록을 지운다. 하루 한 번 스케줄러가 부른다. */
-	@Transactional
-	public int purgeExpired() {
-		return this.repository.deleteStartedBefore(now().minusDays(RETENTION_DAYS));
 	}
 
 	/**
