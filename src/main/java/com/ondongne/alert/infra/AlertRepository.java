@@ -125,6 +125,20 @@ public interface AlertRepository extends JpaRepository<Alert, Long> {
 	int touchIfActive(@Param("id") Long id, @Param("at") OffsetDateTime at);
 
 	/**
+	 * 수집 때 좌표를 못 찾은({@code NONE}) 진행 중 경보에만 다음 수집에서 찾은 좌표를 채운다(003 T050). 이미 좌표가 있거나 해제된
+	 * 경보는 0을 돌려주고 바꾸지 않는다. {@link #touchIfActive}처럼 필요한 칸만 고친다.
+	 */
+	@Modifying(flushAutomatically = true)
+	@Query("""
+			update Alert a set a.lastSeenLat = :lat, a.lastSeenLng = :lng, a.coordPrecision = :precision
+			where a.id = :id and a.status = com.ondongne.alert.domain.AlertStatus.ACTIVE
+			  and a.coordPrecision = com.ondongne.alert.domain.CoordPrecision.NONE
+			""")
+	int fillCoordinatesIfNone(@Param("id") Long id, @Param("lat") java.math.BigDecimal lat,
+			@Param("lng") java.math.BigDecimal lng,
+			@Param("precision") com.ondongne.alert.domain.CoordPrecision precision);
+
+	/**
 	 * 안전Dream 정상 조회에서 다시 확인한, 표시 기한 전 진행 중 경보의 누락 횟수를 0으로 돌리고 {@code HIDDEN_MISSING}이면
 	 * {@code PUBLIC}으로 되돌린다(FR-018).
 	 * @param ids 이번 응답의 실종자 번호. 비어 있으면 안 된다

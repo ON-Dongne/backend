@@ -12,7 +12,9 @@ import com.ondongne.alert.domain.MissingPerson;
 import com.ondongne.alert.infra.AlertRepository;
 import com.ondongne.alert.infra.AppearanceRepository;
 import com.ondongne.alert.infra.MissingPersonRepository;
+import com.ondongne.alert.domain.CoordPrecision;
 import com.ondongne.alert.sync.infra.DisasterSmsClient.DisasterSmsMessage;
+import com.ondongne.alert.sync.infra.KakaoGeocoder;
 import com.ondongne.alert.sync.infra.PhotoFetcher;
 import com.ondongne.alert.sync.infra.Safe182Client.Safe182Person;
 import com.ondongne.common.config.TimeConfig;
@@ -32,6 +34,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <li>새 경보마다 다른 출처 경보와 다섯 가지가 모두 같으면 사건으로 묶는다({@link IncidentLinker})</li>
  * <li>유일 키나 원문이 없는 건은 등록하지 않는다({@code skipped_invalid_count})</li>
  * <li>새 경보마다 001 착의 추출을 한 번 부른다({@link AlertIssuedEvent})</li>
+ * <li>새 경보와 좌표가 {@code NONE}인 진행 중 경보는 트랜잭션 밖에서 {@link KakaoGeocoder}로 좌표를 찾는다(FR-013~015).
+ * 기존 경보는 {@code NONE}일 때만 채우고 이미 있는 좌표는 바꾸지 않는다</li>
  * </ul>
  * 실명은 {@link NameMasker}로 가린 값만 저장하고, 원문·실명·사진은 로그에 남기지 않는다.
  */
@@ -62,19 +66,23 @@ public class CollectedAlertUpserter {
 
 	private final IncidentLinker incidentLinker;
 
+	private final KakaoGeocoder geocoder;
+
 	private final TransactionTemplate newTransaction;
 
 	private final Clock clock;
 
 	public CollectedAlertUpserter(AlertRepository alertRepository, MissingPersonRepository missingPersonRepository,
 			AppearanceRepository appearanceRepository, PhotoFetcher photoFetcher, ApplicationEventPublisher events,
-			IncidentLinker incidentLinker, PlatformTransactionManager transactionManager, Clock clock) {
+			IncidentLinker incidentLinker, KakaoGeocoder geocoder, PlatformTransactionManager transactionManager,
+			Clock clock) {
 		this.alertRepository = alertRepository;
 		this.missingPersonRepository = missingPersonRepository;
 		this.appearanceRepository = appearanceRepository;
 		this.photoFetcher = photoFetcher;
 		this.events = events;
 		this.incidentLinker = incidentLinker;
+		this.geocoder = geocoder;
 		this.clock = clock;
 		this.newTransaction = new TransactionTemplate(transactionManager);
 		this.newTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -85,15 +93,19 @@ public class CollectedAlertUpserter {
 		if (message.sn() == null || message.content() == null || message.createdAt() == null) {
 			return Outcome.SKIPPED_INVALID;
 		}
+		// 문자에는 장소 칸이 없어 새 경보는 발송 지역으로 찾는다(대략 위치). 장소는 착의 추출이 나중에 채운다
+		Alert.Coordinates location = locate(
+				this.alertRepository.findBySourceAndMsgSn(AlertSource.DISASTER_SMS, message.sn()), true, null,
+				message.region());
 		return this.newTransaction.execute((status) -> {
 			OffsetDateTime now = OffsetDateTime.now(this.clock);
 			Optional<Alert> existing = this.alertRepository.findBySourceAndMsgSn(AlertSource.DISASTER_SMS,
 					message.sn());
 			if (existing.isPresent()) {
-				return touch(existing.get(), now);
+				return touchAndLocate(existing.get(), now, location);
 			}
 			Alert alert = this.alertRepository.save(Alert.collected(AlertSource.DISASTER_SMS, message.sn(),
-					sourceVerified, cut(message.region(), REGION_MAX), null, Alert.Coordinates.none(),
+					sourceVerified, cut(message.region(), REGION_MAX), null, location,
 					cut(message.content(), RAW_MAX), message.createdAt(), now,
 					message.createdAt().plusDays(DISPLAY_DAYS)));
 			// 문자에는 실종 일시·이름·성별·나이 칸이 없다. 이름·성별·나이·장소는 착의 추출이 원문 대조를 거쳐 채운다(T024)
@@ -113,11 +125,14 @@ public class CollectedAlertUpserter {
 		if (person.id() == null || person.occurredOn() == null) {
 			return Outcome.SKIPPED_INVALID;
 		}
+		Alert.Coordinates location = locate(
+				this.alertRepository.findBySourceAndSafe182Id(AlertSource.SAFE182, person.id()), mayCreate,
+				person.address(), person.address());
 		return this.newTransaction.execute((status) -> {
 			OffsetDateTime now = OffsetDateTime.now(this.clock);
 			Optional<Alert> existing = this.alertRepository.findBySourceAndSafe182Id(AlertSource.SAFE182, person.id());
 			if (existing.isPresent()) {
-				Outcome outcome = touch(existing.get(), now);
+				Outcome outcome = touchAndLocate(existing.get(), now, location);
 				if (outcome == Outcome.UPDATED) {
 					retryPhoto(existing.get(), person);
 				}
@@ -129,7 +144,7 @@ public class CollectedAlertUpserter {
 			OffsetDateTime missingAt = person.occurredOn().atStartOfDay(TimeConfig.KST).toOffsetDateTime();
 			String nameMasked = NameMasker.mask(person.name());
 			Alert alert = this.alertRepository.save(Alert.collected(AlertSource.SAFE182, person.id(), sourceVerified,
-					cut(person.address(), REGION_MAX), cut(person.address(), ADDR_MAX), Alert.Coordinates.none(),
+					cut(person.address(), REGION_MAX), cut(person.address(), ADDR_MAX), location,
 					cut(rawMessage(person, nameMasked), RAW_MAX), now, now, missingAt.plusDays(DISPLAY_DAYS)));
 			MissingPerson saved = this.missingPersonRepository
 				.save(MissingPerson.of(alert, missingAt, nameMasked, person.gender(), person.age()));
@@ -150,6 +165,35 @@ public class CollectedAlertUpserter {
 			return Outcome.SKIPPED_RELEASED;
 		}
 		return Outcome.UPDATED;
+	}
+
+	/**
+	 * 트랜잭션 밖에서 좌표를 찾는다. 카카오 호출(최대 연결 3초·응답 5초)이 DB 연결을 붙잡지 않게 한다.
+	 * <ul>
+	 * <li>새 경보: 장소 → 발송 지역 순으로 찾는다. 등록하지 않을 건({@code mayCreate} 거짓)은 부르지 않는다</li>
+	 * <li>기존 경보: 진행 중이고 {@code NONE}일 때만 저장된 장소·지역으로 다시 찾는다(지난 호출 실패 복구)</li>
+	 * </ul>
+	 */
+	private Alert.Coordinates locate(Optional<Alert> known, boolean mayCreate, String place, String region) {
+		if (known.isEmpty()) {
+			return mayCreate ? this.geocoder.locate(cut(place, ADDR_MAX), cut(region, REGION_MAX))
+					: Alert.Coordinates.none();
+		}
+		Alert alert = known.get();
+		if (!alert.isActive() || alert.getCoordPrecision() != CoordPrecision.NONE) {
+			return Alert.Coordinates.none();
+		}
+		return this.geocoder.locate(alert.getLastSeenAddr(), alert.getRegionName());
+	}
+
+	/** 확인 시각을 고치고, 좌표가 없던 경보면 찾은 좌표를 채운다. 해제된 경보는 아무것도 바꾸지 않는다. */
+	private Outcome touchAndLocate(Alert alert, OffsetDateTime now, Alert.Coordinates location) {
+		Outcome outcome = touch(alert, now);
+		if (outcome == Outcome.UPDATED && location.precision() != CoordPrecision.NONE) {
+			this.alertRepository.fillCoordinatesIfNone(alert.getId(), location.lat(), location.lng(),
+					location.precision());
+		}
+		return outcome;
 	}
 
 	/** 지난번에 사진을 못 받았으면 다시 확인한다(research 2-1). */
