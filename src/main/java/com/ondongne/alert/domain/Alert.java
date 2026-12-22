@@ -56,7 +56,8 @@ public class Alert {
 	@Column(precision = 9, scale = 6)
 	private BigDecimal lastSeenLng;
 
-	@Column(nullable = false, columnDefinition = "text")
+	/** 원문. 해제 뒤 파기되면 {@code null}이다(005 data-model.md {@code alerts.raw_message}). */
+	@Column(columnDefinition = "text")
 	private String rawMessage;
 
 	@Column(nullable = false)
@@ -169,6 +170,23 @@ public class Alert {
 		}
 		this.status = AlertStatus.RELEASED;
 		this.releasedAt = releasedAt;
+	}
+
+	/**
+	 * 해제된 경보의 원자료를 비운다(005 research 4). 원문, 장소, 좌표, 지역 이름을 지우고 좌표 정확도를
+	 * {@link CoordPrecision#NONE}으로 바꾼다. 상태, 출처 키, 시각, 사건 연결은 남긴다. 다시 불러도 같다.
+	 * @throws IllegalStateException 진행 중인 경보일 때
+	 */
+	public void purgeRawData() {
+		if (this.status != AlertStatus.RELEASED) {
+			throw new IllegalStateException("진행 중인 경보의 원자료는 비울 수 없다");
+		}
+		this.rawMessage = null;
+		this.lastSeenAddr = null;
+		this.lastSeenLat = null;
+		this.lastSeenLng = null;
+		this.regionName = null;
+		this.coordPrecision = CoordPrecision.NONE;
 	}
 
 

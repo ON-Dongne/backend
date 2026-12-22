@@ -10,7 +10,10 @@ import com.ondongne.alert.domain.AlertSource;
 import com.ondongne.alert.domain.AlertStatus;
 import com.ondongne.alert.domain.AlertVisibility;
 
+import jakarta.persistence.LockModeType;
+
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -254,5 +257,25 @@ public interface AlertRepository extends JpaRepository<Alert, Long> {
 			  and a.status = com.ondongne.alert.domain.AlertStatus.ACTIVE
 			""")
 	List<Long> findIncidentIdsWithActiveSafe182(@Param("incidentIds") Collection<Long> incidentIds);
+
+	/**
+	 * 경보 한 건을 {@code FOR UPDATE}로 읽는다. 005 해제 확정과 001 착의 추출 결과 저장이 같은 행을 잡아 직렬화된다
+	 * (005 contracts/domain-calls.md 3장, research 5).
+	 */
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select a from Alert a where a.id = :id")
+	Optional<Alert> findByIdForUpdate(@Param("id") Long id);
+
+	/**
+	 * 같은 사건에 묶인 진행 중 경보를 {@code FOR UPDATE}로 번호 순에 읽는다. 005 해제가 묶인 경보를 함께 해제할 때 쓴다
+	 * (005 contracts/domain-calls.md 3장, research 1).
+	 */
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("""
+			select a from Alert a
+			where a.incidentId = :incidentId and a.status = com.ondongne.alert.domain.AlertStatus.ACTIVE
+			order by a.id
+			""")
+	List<Alert> findActiveByIncidentIdForUpdate(@Param("incidentId") Long incidentId);
 
 }

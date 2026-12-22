@@ -69,6 +69,28 @@ public class LocalPhotoStorage {
 		}
 	}
 
+	/**
+	 * 업로드 폴더 안의 사진 파일을 지운다(005 contracts/domain-calls.md 3장). 재시도와 확인 파기에서 다시 불러도 된다.
+	 * @return 지웠으면 {@code true}, 이미 없으면 {@code false}(성공으로 본다)
+	 * @throws IllegalArgumentException 경로가 비었거나 업로드 폴더 밖을 가리킬 때
+	 * @throws UncheckedIOException 삭제에 실패했을 때. 메시지에 경로를 넣지 않는다
+	 */
+	public boolean delete(String relativePath) {
+		if (relativePath == null || relativePath.isBlank()) {
+			throw new IllegalArgumentException("empty photo path");
+		}
+		Path path = resolveInside(relativePath);
+		if (path.equals(this.baseDir)) {
+			throw new IllegalArgumentException("path outside upload dir");
+		}
+		try {
+			return Files.deleteIfExists(path);
+		}
+		catch (IOException ex) {
+			throw new UncheckedIOException("photo delete failed", ex);
+		}
+	}
+
 	private Path resolveInside(String relativePath) {
 		Path resolved = this.baseDir.resolve(relativePath).normalize();
 		if (!resolved.startsWith(this.baseDir)) {
