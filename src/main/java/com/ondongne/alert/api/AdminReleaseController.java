@@ -1,0 +1,81 @@
+package com.ondongne.alert.api;
+
+import java.util.Locale;
+
+import com.ondongne.alert.api.dto.ReleaseGroupResponse;
+import com.ondongne.alert.api.dto.ReleaseItemResponse;
+import com.ondongne.alert.api.dto.ReleaseRequest;
+import com.ondongne.alert.domain.ReleaseReason;
+import com.ondongne.alert.release.AlertReleaseService;
+import com.ondongne.alert.release.AlertReleaseService.ReleaseOutcome;
+import com.ondongne.alert.release.ReleasePurgeRunner;
+import com.ondongne.auth.api.AuthUser;
+import com.ondongne.common.config.TimeConfig;
+import com.ondongne.common.error.BusinessException;
+import com.ondongne.common.error.ErrorResponse;
+
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 005 관리자 해제 API (contracts/admin-release.md). 권한은 {@code /api/admin/**}에 걸린 보안 설정이 관리자만 허용한다(FR-003).
+ * 응답은 {@code no-store}다.
+ */
+@RestController
+@RequestMapping("/api/admin")
+public class AdminReleaseController {
+
+	private final AlertReleaseService releaseService;
+
+	private final ReleasePurgeRunner purgeRunner;
+
+	public AdminReleaseController(AlertReleaseService releaseService, ReleasePurgeRunner purgeRunner) {
+		this.releaseService = releaseService;
+		this.purgeRunner = purgeRunner;
+	}
+
+	/**
+	 * 공식 해제 (1장). 해제 확정 커밋 → 첫 파기 시도와 해제 통지 → 묶음의 현재 상태 순이다. 이미 해제된 경보면 파기와 통지를 다시 하지 않는다.
+	 * {@code 400 INVALID_INPUT}: 근거가 없거나 세 값이 아니다. {@code 404 ALERT_NOT_FOUND}: 경보가 없다.
+	 */
+	@PostMapping("/alerts/{alertId}/release")
+	public ResponseEntity<ReleaseGroupResponse> release(@PathVariable long alertId,
+			@RequestBody(required = false) ReleaseRequest request, @AuthenticationPrincipal AuthUser admin) {
+		ReleaseReason reason = parseReason(request);
+		ReleaseOutcome outcome = this.releaseService.release(alertId, reason, admin.userId());
+		if (!outcome.alreadyReleased()) {
+			this.purgeRunner.runFirstAttempt(outcome.releaseGroupId());
+		}
+		ReleaseGroupResponse body = new ReleaseGroupResponse(outcome.alreadyReleased(), outcome.releaseGroupId(),
+				TimeConfig.toKst(outcome.releasedAt()),
+				this.releaseService.group(outcome.releaseGroupId(), alertId)
+					.stream()
+					.map((view) -> ReleaseItemResponse.of(view.release(), view.steps()))
+					.toList());
+		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body);
+	}
+
+	private static ReleaseReason parseReason(ReleaseRequest request) {
+		if (request == null || request.reason() == null || request.reason().isBlank()) {
+			throw BusinessException.invalidField("reason", ErrorResponse.Reason.REQUIRED);
+		}
+		String value = request.reason();
+		// 정해진 대문자 값만 받는다
+		if (!value.equals(value.toUpperCase(Locale.ROOT))) {
+			throw BusinessException.invalidField("reason", ErrorResponse.Reason.INVALID_FORMAT);
+		}
+		try {
+			return ReleaseReason.valueOf(value);
+		}
+		catch (IllegalArgumentException ex) {
+			throw BusinessException.invalidField("reason", ErrorResponse.Reason.INVALID_FORMAT);
+		}
+	}
+
+}

@@ -15,10 +15,14 @@ public final class AlertCleanup {
 
 	private final List<Long> activeIds;
 
+	private final long lastReleaseId;
+
 	private AlertCleanup(JdbcTemplate jdbc) {
 		this.jdbc = jdbc;
 		this.lastAlertId = jdbc.queryForObject("SELECT coalesce(max(alert_id), 0) FROM alerts", Long.class);
 		this.activeIds = jdbc.queryForList("SELECT alert_id FROM alerts WHERE status = 'ACTIVE'", Long.class);
+		this.lastReleaseId = jdbc.queryForObject("SELECT coalesce(max(release_id), 0) FROM alert_releases",
+				Long.class);
 	}
 
 	public static AlertCleanup remember(JdbcTemplate jdbc) {
@@ -26,6 +30,9 @@ public final class AlertCleanup {
 	}
 
 	public void restore() {
+		// 005 해제 기록은 경보를 참조하므로 먼저 지운다. 되돌린 진행 중 경보에 해제 기록이 남으면 다시 해제할 수 없다
+		this.jdbc.update("DELETE FROM release_purge_steps WHERE release_id > ?", this.lastReleaseId);
+		this.jdbc.update("DELETE FROM alert_releases WHERE release_id > ?", this.lastReleaseId);
 		this.jdbc.update("DELETE FROM missing_persons WHERE alert_id > ?", this.lastAlertId);
 		this.jdbc.update("DELETE FROM alerts WHERE alert_id > ?", this.lastAlertId);
 		this.activeIds.forEach((id) -> this.jdbc
