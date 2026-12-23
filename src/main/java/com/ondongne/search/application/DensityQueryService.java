@@ -73,6 +73,11 @@ public class DensityQueryService {
 		return loadSnapshot(alertId);
 	}
 
+	/** 시민에게 보이는 진행 중 경보 가운데 공개된 발길이 있는 것의 번호. */
+	public List<Long> findAlertIdsWithFootprints() {
+		return this.cellRepository.findAlertIds().stream().filter(this.alertQueryService::isCitizenVisible).toList();
+	}
+
 	@Transactional(readOnly = true)
 	public DensityResponse loadSnapshot(long alertId) {
 		List<CellSnapshot> snapshots = this.cellRepository.findAllByAlertId(alertId);

@@ -43,6 +43,12 @@ public class DensityCellRepository {
 				alertId);
 	}
 
+	/** 셀이 하나라도 있는 경보 번호. 해제됐거나 검증 전인지는 부르는 쪽이 가린다. */
+	public List<Long> findAlertIds() {
+		return this.jdbcTemplate.queryForList("SELECT DISTINCT alert_id FROM density_cells ORDER BY alert_id",
+				Long.class);
+	}
+
 	public void applyCounts(long alertId, Collection<String> affectedHashes, Map<String, Integer> counts,
 			OffsetDateTime updatedAt) {
 		if (affectedHashes == null || affectedHashes.isEmpty()) {

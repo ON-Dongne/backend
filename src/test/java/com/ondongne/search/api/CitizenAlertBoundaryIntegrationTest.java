@@ -7,6 +7,7 @@ import java.net.http.WebSocket;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
@@ -251,6 +252,29 @@ class CitizenAlertBoundaryIntegrationTest extends PostgresTestBase {
 
 			assertPublicWsPingPong(hiddenId);
 		}
+	}
+
+	@Test
+	@DisplayName("발길이 있는 경보 목록은 로그인 없이 번호만 주고, 검증 전이거나 해제된 경보는 뺀다")
+	void footprintAlertsListsOnlyCitizenVisibleAlertIds() throws Exception {
+		for (long id : List.of(this.publicId, this.pendingId, this.releasedId)) {
+			this.jdbc.update("""
+					INSERT INTO density_cells (alert_id, cell_hash, participant_count, level, updated_at)
+					VALUES (?, 'wydm6fc4', 1, 1, now())
+					""", id);
+		}
+
+		JsonNode body = this.jsonMapper.readTree(this.mockMvc.perform(get("/api/alerts/footprints"))
+			.andExpect(status().isOk())
+			.andReturn()
+			.getResponse()
+			.getContentAsString());
+
+		assertThat(body.propertyNames()).containsExactly("alertIds");
+		List<Long> ids = new ArrayList<>();
+		body.get("alertIds").forEach((id) -> ids.add(id.asLong()));
+		assertThat(ids).contains(this.publicId)
+			.doesNotContain(this.hiddenMissingId, this.pendingId, this.releasedId);
 	}
 
 	@Test
