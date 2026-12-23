@@ -217,6 +217,27 @@ class SearchTrackConsistencyTest extends PostgresTestBase {
 			.containsExactlyEntriesOf(verdicts("1:ACCEPTED:1", "2:REJECTED_SPEED:-", "3:ACCEPTED:1"));
 	}
 
+	@Test
+	@DisplayName("새 위치를 저장할 때 판정이 그대로인 점의 행은 다시 쓰지 않는다")
+	void keepsRowsWhoseVerdictDidNotChange() throws Exception {
+		String citizen = demoCitizenToken(1);
+		long sid = startSession(citizen);
+		sendPoints(sid, citizen, point(1, 37.500000, "14:20:00") + "," + point(2, 37.500100, "14:20:10"));
+		List<String> before = rowVersions(sid);
+
+		sendPoints(sid, citizen, point(3, 37.500200, "14:20:20"));
+
+		assertThat(rowVersions(sid)).hasSize(3).startsWith(before.toArray(String[]::new));
+		assertThat(storedVerdicts(sid))
+			.containsExactlyEntriesOf(verdicts("1:ACCEPTED:1", "2:ACCEPTED:1", "3:ACCEPTED:1"));
+	}
+
+	/** 행을 고칠 때마다 바뀌는 PostgreSQL {@code xmin}을 clientSeq 순으로 읽는다. */
+	private List<String> rowVersions(long sessionId) {
+		return this.jdbcTemplate.queryForList(
+				"SELECT xmin::text FROM track_points WHERE session_id = ? ORDER BY client_seq", String.class, sessionId);
+	}
+
 	private JsonNode sendPoints(long sessionId, String token, String pointsJson) throws Exception {
 		MvcResult res = this.mockMvc
 			.perform(post("/api/searches/" + sessionId + "/tracks").header("Authorization", "Bearer " + token)

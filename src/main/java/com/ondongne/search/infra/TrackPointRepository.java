@@ -8,6 +8,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 import com.ondongne.common.config.TimeConfig;
@@ -90,6 +91,24 @@ public class TrackPointRepository {
 				sessionId);
 	}
 
+	/** 저장된 판정을 함께 읽는다. 새 판정과 비교해 달라진 점만 다시 저장하는 데 쓴다. */
+	public List<StoredPoint> findAllStoredBySession(long sessionId) {
+		String sql = """
+				SELECT point_id, client_seq, lat, lng, accuracy_m, recorded_at, filter_status, segment_no
+				FROM track_points
+				WHERE session_id = ?
+				ORDER BY recorded_at ASC, client_seq ASC
+				""";
+		return this.jdbcTemplate.query(sql,
+				(rs, rowNum) -> new StoredPoint(
+						new RawPoint(rs.getLong("point_id"), rs.getInt("client_seq"), rs.getDouble("lat"),
+								rs.getDouble("lng"), rs.getDouble("accuracy_m"),
+								TimeConfig.toKst(rs.getObject("recorded_at", OffsetDateTime.class))),
+						TrackFilterStatus.valueOf(rs.getString("filter_status")),
+						rs.getObject("segment_no", Integer.class)),
+				sessionId);
+	}
+
 	public void updateEvaluations(List<EvaluatedPoint> evaluated) {
 		if (evaluated.isEmpty()) {
 			return;
@@ -118,6 +137,15 @@ public class TrackPointRepository {
 	private static BigDecimal clampedAccuracy(double accuracyM) {
 		BigDecimal scaled = BigDecimal.valueOf(accuracyM).setScale(2, RoundingMode.HALF_UP);
 		return (scaled.compareTo(MAX_STORED_ACCURACY_M) > 0) ? MAX_STORED_ACCURACY_M : scaled;
+	}
+
+	public record StoredPoint(RawPoint point, TrackFilterStatus filterStatus, Integer segmentNo) {
+
+		public boolean differsFrom(EvaluatedPoint evaluated) {
+			return this.filterStatus != evaluated.filterStatus()
+					|| !Objects.equals(this.segmentNo, evaluated.segmentNo());
+		}
+
 	}
 
 	public record DraftPoint(int clientSeq, double lat, double lng, double accuracyM, OffsetDateTime recordedAt) {

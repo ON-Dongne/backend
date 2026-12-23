@@ -5,9 +5,11 @@ import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -36,6 +38,7 @@ import com.ondongne.search.domain.TrackFilterStatus;
 import com.ondongne.search.infra.SearchSessionRepository;
 import com.ondongne.search.infra.TrackPointRepository;
 import com.ondongne.search.infra.TrackPointRepository.DraftPoint;
+import com.ondongne.search.infra.TrackPointRepository.StoredPoint;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -380,9 +383,16 @@ public class SearchSessionService {
 		int duplicateCount = inRequestDuplicates + (deduped.size() - newDrafts.size());
 
 		this.trackPointRepository.insertIgnoreDuplicates(sessionId, newDrafts, nowKst());
-		List<RawPoint> allRaw = this.trackPointRepository.findAllOrderedBySession(sessionId);
+		// 늦게 온 점이 앞의 판정을 바꿀 수 있어 판정은 전체로 하고, 저장은 달라진 점만 한다
+		Map<Long, StoredPoint> stored = new HashMap<>();
+		List<RawPoint> allRaw = new ArrayList<>();
+		for (StoredPoint point : this.trackPointRepository.findAllStoredBySession(sessionId)) {
+			stored.put(point.point().pointId(), point);
+			allRaw.add(point.point());
+		}
 		EvaluationResult eval = this.trackEvaluator.evaluate(allRaw);
-		this.trackPointRepository.updateEvaluations(eval.points());
+		this.trackPointRepository.updateEvaluations(
+				eval.points().stream().filter((point) -> stored.get(point.pointId()).differsFrom(point)).toList());
 		session.updateEvaluation(eval.distanceM(), eval.validPointCount());
 		return new IngestOutcome(eval, newlyAddedSeqs, duplicateCount);
 	}
