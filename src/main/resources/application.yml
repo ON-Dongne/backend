@@ -80,6 +80,8 @@ ondongne:
     min-step-m: 8
     confidence: 0.99
     min-branch-m: 40
+    # 서버가 뜬 뒤 진행 중 경보의 옛 기록을 지금 길 자료와 가림 규칙으로 다시 계산한다
+    rebuild-on-start: true
 
 openai:
   api-key: ${OPENAI_API_KEY:}

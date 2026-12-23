@@ -124,8 +124,12 @@ public class DefaultAlertRealtimePublisher implements AlertRealtimePublisher {
 			return;
 		}
 		DensityResponse snapshot = this.densityQueryService.loadSnapshot(alertId);
-		Map<String, Object> payload = Map.of("type", "DENSITY_UPDATED", "alertId", snapshot.alertId(), "updatedAt",
-				snapshot.updatedAt(), "cells", snapshot.cells());
+		Map<String, Object> payload = new HashMap<>();
+		payload.put("type", "DENSITY_UPDATED");
+		payload.put("alertId", snapshot.alertId());
+		payload.put("updatedAt", snapshot.updatedAt());
+		payload.put("cells", snapshot.cells());
+		payload.put("roads", snapshot.roads());
 		String json = this.jsonMapper.writeValueAsString(payload);
 		if (this.alertQueryService.isCitizenVisible(alertId)) {
 			this.sessionRegistry.broadcastToAlert(alertId, json);

@@ -1,7 +1,11 @@
 package com.ondongne.search.domain;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+
+import com.ondongne.search.domain.RoadPiece.Point;
 
 /**
  * 길 자료 읽기 (008 contracts/road-data.md 4장).
@@ -16,5 +20,12 @@ public interface RoadStore {
 
 	/** 반경 안을 지나는 길 조각. {@link RoadPiece.Kind#LINK}도 들어 있고 id 순서다. */
 	List<RoadPiece> findNear(double lat, double lng, double radiusM);
+
+	/**
+	 * id로 조각을 찾는다. 파일이 지역별로 나뉘어 있어 어디쯤인지 함께 받는다. 못 찾은 id는 빠진다.
+	 *
+	 * @param around 찾는 조각에서 100m 안에 있는 자리들
+	 */
+	Map<String, RoadPiece> findByIds(Collection<String> ids, Collection<Point> around);
 
 }

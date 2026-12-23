@@ -7,6 +7,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 
 import com.ondongne.common.config.TimeConfig;
+import com.ondongne.search.domain.TrackEvaluator.AcceptedSegmentPoint;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -16,6 +17,9 @@ import org.springframework.stereotype.Repository;
  */
 @Repository
 public class SyntheticTrackPointRepository {
+
+	/** 합성 위치의 정확도 값. 저장하지 않는다 (008 contracts/road-matching.md 1장). */
+	public static final double ACCURACY_M = 5.0;
 
 	private final JdbcTemplate jdbcTemplate;
 
@@ -40,6 +44,16 @@ public class SyntheticTrackPointRepository {
 			ps.setInt(5, pt.segmentNo());
 			ps.setObject(6, TimeConfig.toKst(pt.recordedAt()), Types.TIMESTAMP_WITH_TIMEZONE);
 		});
+	}
+
+	/** 합성 위치는 모두 한 구간이다. */
+	public List<AcceptedSegmentPoint> findAllBySession(long syntheticSessionId) {
+		return this.jdbcTemplate.query("""
+				SELECT lat, lng, recorded_at FROM synthetic_track_points
+				WHERE synthetic_session_id = ?
+				ORDER BY seq
+				""", (rs, rowNum) -> new AcceptedSegmentPoint(rs.getDouble("lat"), rs.getDouble("lng"), ACCURACY_M,
+				TimeConfig.toKst(rs.getObject("recorded_at", OffsetDateTime.class))), syntheticSessionId);
 	}
 
 	public int deleteByAlertId(long alertId) {

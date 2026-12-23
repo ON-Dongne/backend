@@ -20,13 +20,13 @@ import com.ondongne.common.config.TimeConfig;
 import com.ondongne.realtime.application.AlertRealtimePublisher;
 import com.ondongne.report.application.ReportPurgeService;
 import com.ondongne.report.application.ReportPurgeService.ReportPurgeResult;
+import com.ondongne.search.SampleWalks;
 import com.ondongne.search.application.DensityRefreshService;
 import com.ondongne.search.application.SearchDensityPurgeService;
 import com.ondongne.search.application.SearchDensityPurgeService.DensityPurgeResult;
 import com.ondongne.search.application.SearchPurgeService;
-import com.ondongne.search.domain.DensitySourceType;
+import com.ondongne.search.domain.RoadStore;
 import com.ondongne.search.domain.TrackEvaluator.AcceptedSegmentPoint;
-import com.ondongne.search.infra.RoadFootprintVisitRepository;
 import com.ondongne.search.infra.SearchSessionRepository;
 import com.ondongne.support.PostgresTestBase;
 import org.junit.jupiter.api.AfterEach;
@@ -48,6 +48,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -94,7 +95,7 @@ class PurgeAndRealtimeIntegrationTest extends PostgresTestBase {
 	DensityRefreshService densityRefreshService;
 
 	@Autowired
-	RoadFootprintVisitRepository roadVisitRepository;
+	RoadStore roads;
 
 	@Autowired
 	AlertRealtimePublisher realtimePublisher;
@@ -139,17 +140,13 @@ class PurgeAndRealtimeIntegrationTest extends PostgresTestBase {
 		long sessionId = this.jsonMapper.readTree(startRes.getResponse().getContentAsString())
 			.get("sessionId")
 			.asLong();
-		this.mockMvc
-			.perform(post("/api/searches/" + sessionId + "/tracks").header("Authorization", "Bearer " + citizen)
-				.contentType(MediaType.APPLICATION_JSON)
-				.content("""
-						{
-						  "points": [
-						    { "clientSeq": 1, "lat": 37.500600, "lng": 127.036400, "accuracyM": 10.0, "recordedAt": "2026-12-21T17:00:00+09:00" }
-						  ]
-						}
-						"""))
-			.andExpect(status().isOk());
+		for (String body : SampleWalks.bodies(walk())) {
+			this.mockMvc
+				.perform(post("/api/searches/" + sessionId + "/tracks").header("Authorization", "Bearer " + citizen)
+					.contentType(MediaType.APPLICATION_JSON)
+					.content(body))
+				.andExpect(status().isOk());
+		}
 		this.mockMvc
 			.perform(patch("/api/searches/" + sessionId + "/finish").header("Authorization", "Bearer " + citizen)
 				.contentType(MediaType.APPLICATION_JSON)
@@ -161,7 +158,7 @@ class PurgeAndRealtimeIntegrationTest extends PostgresTestBase {
 			.perform(post("/api/admin/alerts/" + this.targetAlertId + "/synthetic-tracks")
 				.header("Authorization", "Bearer " + admin)
 				.contentType(MediaType.APPLICATION_JSON)
-				.content("{\"participantCount\":6,\"pointsPerParticipant\":10}"))
+				.content("{\"participantCount\":6,\"pointsPerParticipant\":60}"))
 			.andExpect(status().isCreated());
 
 		// 사진 포함 제보 등록
@@ -178,12 +175,13 @@ class PurgeAndRealtimeIntegrationTest extends PostgresTestBase {
 			.resolve("reports/" + this.targetAlertId);
 		assertThat(Files.isDirectory(reportAlertDir)).isTrue();
 
-		// 길 조각별 발길 (008 T-5)
-		OffsetDateTime matchedAt = OffsetDateTime.now(TimeConfig.KST);
-		this.roadVisitRepository.replaceSession(this.targetAlertId, "S:" + sessionId, "REAL:999", DensitySourceType.REAL,
-				"20260101-1", List.of("1-0", "1-1"), List.of("wydm6vkj"), matchedAt);
-		this.roadVisitRepository.replaceSession(this.targetAlertId, "SYN:1", "SYNTH:1", DensitySourceType.SYNTHETIC,
-				"20260101-1", List.of("1-0"), List.of(), matchedAt);
+		// 길 조각별 발길 (008 T-5). 실제 수색과 합성 경로가 모두 남아 있다
+		for (String sourceType : List.of("REAL", "SYNTHETIC")) {
+			assertThat(countTable("SELECT COUNT(*) FROM road_footprint_visits WHERE source_type = '" + sourceType
+					+ "' AND alert_id = ?", this.targetAlertId)).isPositive();
+		}
+		int roadVisits = countTable("SELECT COUNT(*) FROM road_footprint_visits WHERE alert_id = ?",
+				this.targetAlertId);
 
 		// 경보 해제 및 3종 파기 실행
 		Alert alert = this.alertRepository.findById(this.targetAlertId).orElseThrow();
@@ -197,7 +195,7 @@ class PurgeAndRealtimeIntegrationTest extends PostgresTestBase {
 		assertThat(densityPurge.deletedVisits()).isGreaterThan(0);
 		assertThat(densityPurge.deletedCells()).isGreaterThan(0);
 		assertThat(densityPurge.deletedSyntheticSessions()).isEqualTo(6);
-		assertThat(densityPurge.deletedRoadVisits()).isEqualTo(4);
+		assertThat(densityPurge.deletedRoadVisits()).isEqualTo(roadVisits);
 		assertThat(reportPurge.deletedReports()).isEqualTo(1);
 		assertThat(reportPurge.deletedPhotoFiles()).isEqualTo(1);
 		assertThat(Files.exists(reportAlertDir)).isFalse();
@@ -233,8 +231,7 @@ class PurgeAndRealtimeIntegrationTest extends PostgresTestBase {
 
 		// 늦은 직접 밀집도 갱신 호출 무시
 		DensityRefreshService.RefreshResult lateRefresh = this.densityRefreshService.reconcileRealSession(
-				this.targetAlertId, sessionId, 999L,
-				List.of(List.of(new AcceptedSegmentPoint(37.5006, 127.0364, 10.0, OffsetDateTime.now(TimeConfig.KST)))));
+				this.targetAlertId, sessionId, 999L, List.of(walk()));
 		assertThat(lateRefresh.skippedDueToInactive()).isTrue();
 
 		// 늦은 합성 투입 차단
@@ -244,6 +241,10 @@ class PurgeAndRealtimeIntegrationTest extends PostgresTestBase {
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"participantCount\":5}"))
 			.andExpect(status().isNotFound());
+
+		// 다시 조회해도 길과 발길이 생기지 않는다
+		this.mockMvc.perform(get("/api/alerts/" + this.targetAlertId + "/density")).andExpect(status().isNotFound());
+		this.mockMvc.perform(get("/api/alerts/" + this.targetAlertId + "/roads")).andExpect(status().isNotFound());
 
 		assertAllZero(this.targetAlertId);
 	}
@@ -321,13 +322,15 @@ class PurgeAndRealtimeIntegrationTest extends PostgresTestBase {
 		assertNoEventOfType(publicWs, "DENSITY_UPDATED", 400L);
 
 		// 밀집도 갱신 -> 공개와 관리자 모두 DENSITY_UPDATED 수신
-		this.densityRefreshService.reconcileRealSession(this.targetAlertId, 777L, 777L,
-				List.of(List.of(new AcceptedSegmentPoint(37.5006, 127.0364, 10.0, OffsetDateTime.now(TimeConfig.KST)))));
+		this.densityRefreshService.reconcileRealSession(this.targetAlertId, 777L, 777L, List.of(walk()));
 		JsonNode publicDensityEvent = waitForType(publicWs, "DENSITY_UPDATED");
 		assertThat(publicDensityEvent.get("alertId").asLong()).isEqualTo(this.targetAlertId);
-		assertThat(publicDensityEvent.get("cells").size()).isEqualTo(1);
+		assertThat(publicDensityEvent.get("cells")).isNotEmpty();
+		JsonNode publicRoads = publicDensityEvent.get("roads");
+		assertThat(publicRoads.get("lines")).isNotEmpty();
 		JsonNode adminDensityEvent = waitForType(adminWs, "DENSITY_UPDATED");
 		assertThat(adminDensityEvent.get("alertId").asLong()).isEqualTo(this.targetAlertId);
+		assertThat(adminDensityEvent.get("roads")).isEqualTo(publicRoads);
 
 		// ALERT_RELEASED -> 공개와 관리자 모두 수신, 공개 연결 종료(1000)
 		OffsetDateTime releasedAt = OffsetDateTime.now(TimeConfig.KST);
@@ -349,7 +352,17 @@ class PurgeAndRealtimeIntegrationTest extends PostgresTestBase {
 		assertThat(waitForType(latePublic, "ALERT_RELEASED").get("alertId").asLong()).isEqualTo(this.targetAlertId);
 		assertThat(latePublic.closeCode.get(5, TimeUnit.SECONDS)).isEqualTo(1000);
 
+		// 늦게 온 위치로 발길이 다시 나가지 않는다 (008 T-5)
+		assertThat(this.densityRefreshService
+			.reconcileRealSession(this.targetAlertId, 778L, 778L, List.of(walk()))
+			.skippedDueToInactive()).isTrue();
+		assertNoEventOfType(adminWs, "DENSITY_UPDATED", 400L);
+
 		adminWs.socket.sendClose(WebSocket.NORMAL_CLOSURE, "done");
+	}
+
+	private List<AcceptedSegmentPoint> walk() {
+		return SampleWalks.walk(SampleWalks.alley(this.roads), OffsetDateTime.now(TimeConfig.KST).minusMinutes(40));
 	}
 
 	private void assertAllZero(long alertId) {

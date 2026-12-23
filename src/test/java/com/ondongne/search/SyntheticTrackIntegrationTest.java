@@ -2,6 +2,8 @@ package com.ondongne.search;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 
 import com.ondongne.alert.application.AlertQueryService;
@@ -12,6 +14,8 @@ import com.ondongne.common.config.TimeConfig;
 import com.ondongne.search.application.SearchDensityPurgeService;
 import com.ondongne.search.application.SearchPurgeService;
 import com.ondongne.search.domain.Geohash;
+import com.ondongne.search.domain.RoadStore;
+import com.ondongne.search.domain.TrackEvaluator;
 import com.ondongne.search.infra.SearchSessionRepository;
 import com.ondongne.support.PostgresTestBase;
 import org.junit.jupiter.api.AfterEach;
@@ -28,8 +32,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.reset;
@@ -59,6 +65,9 @@ class SyntheticTrackIntegrationTest extends PostgresTestBase {
 
 	@MockitoSpyBean
 	AlertQueryService alertQueryService;
+
+	@MockitoSpyBean
+	RoadStore roads;
 
 	@Autowired
 	SearchSessionRepository searchSessionRepository;
@@ -132,7 +141,7 @@ class SyntheticTrackIntegrationTest extends PostgresTestBase {
 		assertThat(syntheticSessionCount(this.testAlertId)).isZero();
 		reset(this.alertQueryService);
 
-		// 실제 시민 1명의 이동 기록 먼저 적재
+		// 실제 시민 1명의 이동 기록 먼저 적재. 시작과 끝은 가려지고 가운데 칸 하나만 공개된다
 		double realLat = 37.500600;
 		double realLng = 127.036400;
 		String realHash = Geohash.encode8(realLat, realLng);
@@ -150,7 +159,9 @@ class SyntheticTrackIntegrationTest extends PostgresTestBase {
 				.content("""
 						{
 						  "points": [
-						    { "clientSeq": 1, "lat": 37.500600, "lng": 127.036400, "accuracyM": 10.0, "recordedAt": "2026-12-21T16:00:00+09:00" }
+						    { "clientSeq": 1, "lat": 37.499900, "lng": 127.036400, "accuracyM": 10.0, "recordedAt": "2026-12-21T15:59:00+09:00" },
+						    { "clientSeq": 2, "lat": 37.500600, "lng": 127.036400, "accuracyM": 10.0, "recordedAt": "2026-12-21T16:00:00+09:00" },
+						    { "clientSeq": 3, "lat": 37.501300, "lng": 127.036400, "accuracyM": 10.0, "recordedAt": "2026-12-21T16:01:00+09:00" }
 						  ]
 						}
 						"""))
@@ -169,7 +180,7 @@ class SyntheticTrackIntegrationTest extends PostgresTestBase {
 				.content("""
 						{
 						  "participantCount": 12,
-						  "pointsPerParticipant": 20,
+						  "pointsPerParticipant": 60,
 						  "centerLat": 37.5006,
 						  "centerLng": 127.0364,
 						  "radiusM": 300,
@@ -178,7 +189,7 @@ class SyntheticTrackIntegrationTest extends PostgresTestBase {
 						"""))
 			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.participantCount").value(12))
-			.andExpect(jsonPath("$.pointsInserted").value(240))
+			.andExpect(jsonPath("$.pointsInserted").value(720))
 			.andReturn();
 		String injectRaw = injectRes.getResponse().getContentAsString();
 		assertThat(injectRaw).doesNotContain("37.500");
@@ -204,7 +215,7 @@ class SyntheticTrackIntegrationTest extends PostgresTestBase {
 				.header("Authorization", "Bearer " + admin))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.deletedSyntheticSessions").value(12))
-			.andExpect(jsonPath("$.deletedSyntheticPoints").value(240));
+			.andExpect(jsonPath("$.deletedSyntheticPoints").value(720));
 
 		assertThat(syntheticSessionCount(this.testAlertId)).isZero();
 		assertThat(visitCountBySource(this.testAlertId, "SYNTHETIC")).isZero();
@@ -219,6 +230,104 @@ class SyntheticTrackIntegrationTest extends PostgresTestBase {
 		assertThat(densityAfterDelete.get("cells")).hasSize(1);
 		assertThat(densityAfterDelete.get("cells").get(0).get("cellHash").asText()).isEqualTo(realHash);
 		assertThat(densityAfterDelete.get("cells").get(0).get("participantCount").asInt()).isEqualTo(1);
+	}
+
+	@Test
+	@DisplayName("10명을 위치 60개로 넣으면 골목길에 세 단계가 모두 나오고, 지우면 길 집계도 사라진다")
+	void tenWalkersShowEveryLevelOnTheRoads() throws Exception {
+		String admin = demoToken("ADMIN", 1);
+		// 기본값이 60개다
+		inject(admin, "{\"participantCount\":10}").andExpect(jsonPath("$.pointsInserted").value(600));
+
+		JsonNode roadsNode = density().get("roads");
+		assertThat(roadsNode.get("lines").valueStream().map((line) -> line.get("level").asInt()).toList())
+			.contains(1, 2, 3);
+
+		this.mockMvc
+			.perform(delete("/api/admin/alerts/" + this.testAlertId + "/synthetic-tracks").header("Authorization",
+					"Bearer " + admin))
+			.andExpect(status().isOk());
+		assertThat(density().get("roads").get("lines")).isEmpty();
+	}
+
+	@Test
+	@DisplayName("같은 seed면 같은 경로고, 마지막 위치의 시각은 넣은 시각을 넘지 않는다")
+	void sameSeedGivesTheSameRoutes() throws Exception {
+		String admin = demoToken("ADMIN", 1);
+		String body = "{\"participantCount\":7,\"pointsPerParticipant\":200,\"seed\":%d}";
+		inject(admin, body.formatted(7)).andExpect(jsonPath("$.pointsInserted").value(1400));
+		List<String> first = syntheticRoute();
+		assertThat(this.jdbcTemplate.queryForObject("""
+				SELECT COUNT(*) FROM synthetic_track_points p JOIN synthetic_sessions s USING (synthetic_session_id)
+				WHERE s.alert_id = ? AND p.recorded_at > s.created_at
+				""", Integer.class, this.testAlertId)).isZero();
+
+		this.searchDensityPurgeService.purgeByAlertId(this.testAlertId);
+		inject(admin, body.formatted(7));
+		assertThat(syntheticRoute()).isEqualTo(first);
+
+		this.searchDensityPurgeService.purgeByAlertId(this.testAlertId);
+		inject(admin, body.formatted(8));
+		assertThat(syntheticRoute()).isNotEqualTo(first);
+	}
+
+	@Test
+	@DisplayName("중심을 안 보내면 경보의 마지막 목격 지점 둘레를 걷는다")
+	void walksAroundTheLastSeenPointByDefault() throws Exception {
+		this.jdbcTemplate.update("UPDATE alerts SET last_seen_lat = 37.498, last_seen_lng = 127.039 WHERE alert_id = ?",
+				this.testAlertId);
+		inject(demoToken("ADMIN", 1), "{\"participantCount\":9,\"radiusM\":200}");
+
+		assertThat(syntheticPoints()).hasSize(540)
+			.allMatch((p) -> TrackEvaluator.haversineMeters(p[0], p[1], 37.498, 127.039) < 230);
+	}
+
+	@Test
+	@DisplayName("길 자료가 없으면 004처럼 중심에서 곧게 뻗어 나간다")
+	void withoutRoadDataWalksStraightFromTheCenter() throws Exception {
+		doReturn(Optional.empty()).when(this.roads).version();
+		doReturn(false).when(this.roads).covers(anyDouble(), anyDouble());
+		inject(demoToken("ADMIN", 1), "{\"participantCount\":10,\"pointsPerParticipant\":60}");
+
+		List<double[]> points = syntheticPoints();
+		assertThat(points).hasSize(600);
+		for (int walker = 0; walker < 10; walker++) {
+			double[] start = points.get(walker * 60);
+			assertThat(TrackEvaluator.haversineMeters(start[0], start[1], 37.5006, 127.0364)).isLessThan(20);
+		}
+		JsonNode density = density();
+		assertThat(density.get("cells")).isNotEmpty();
+		assertThat(density.get("roads").isNull()).isTrue();
+	}
+
+	private ResultActions inject(String admin, String body) throws Exception {
+		return this.mockMvc
+			.perform(post("/api/admin/alerts/" + this.testAlertId + "/synthetic-tracks")
+				.header("Authorization", "Bearer " + admin)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(body))
+			.andExpect(status().isCreated());
+	}
+
+	private JsonNode density() throws Exception {
+		return this.jsonMapper.readTree(this.mockMvc.perform(get("/api/alerts/" + this.testAlertId + "/density"))
+			.andExpect(status().isOk())
+			.andReturn()
+			.getResponse()
+			.getContentAsString());
+	}
+
+	private List<String> syntheticRoute() {
+		return syntheticPoints().stream().map(Arrays::toString).toList();
+	}
+
+	private List<double[]> syntheticPoints() {
+		return this.jdbcTemplate.query("""
+				SELECT p.lat, p.lng
+				FROM synthetic_track_points p JOIN synthetic_sessions s USING (synthetic_session_id)
+				WHERE s.alert_id = ?
+				ORDER BY s.participant_no, p.seq
+				""", (rs, rowNum) -> new double[] { rs.getDouble(1), rs.getDouble(2) }, this.testAlertId);
 	}
 
 	@Test
