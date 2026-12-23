@@ -112,6 +112,11 @@ public class PushSender {
 		return due.size() == BATCH;
 	}
 
+	/** 서명 키를 뺀 서버에서도 해제한 지 하루가 지난 기록은 남기지 않는다(FR-017). */
+	public void dropUnsentReleases() {
+		this.deliveries.deleteExpiredReleases(now());
+	}
+
 	/** 보내기 직전의 경보로 글을 만든다. 그 사이 공개가 끝난 경보의 알림은 다음 차례에 다시 본다. */
 	private Map<PushDelivery, Message> compose(List<PushDelivery> due) {
 		Map<PushDelivery, Message> messages = new LinkedHashMap<>();

@@ -21,8 +21,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * 알림 전용 스레드 하나로 {@code ondongne.push.poll-interval}마다 경보를 보고 알림을 보낸다 (007 research.md 6장). 느린 전달
- * 서비스를 기다리는 동안 수집과 파기를 막지 않게 스프링의 공용 스케줄러를 쓰지 않는다. 서명 키가 없으면 아무것도
- * 하지 않는다.
+ * 서비스를 기다리는 동안 수집과 파기를 막지 않게 스프링의 공용 스케줄러를 쓰지 않는다. 서명 키가 없으면 보내지 않고, 해제한 지
+ * 하루가 지난 기록만 지운다.
  */
 @Component
 @ConditionalOnProperty(prefix = "ondongne.push", name = "scheduler-enabled", havingValue = "true",
@@ -76,11 +76,15 @@ public class PushWorker {
 	/** 한 단계가 실패해도 나머지를 한다. 보낼 것이 더 있으면 쉬지 않고 이어서 한다. */
 	void runOnce() {
 		if (!this.signer.enabled()) {
+			step("released", this.planner::planReleased);
+			step("clean", this.sender::dropUnsentReleases);
 			return;
 		}
 		step("limiter", this.limiter::evictExpired);
 		boolean more = true;
 		while (more && !this.stopping) {
+			step("released", this.planner::planReleased);
+			step("hidden", this.planner::planHidden);
 			step("alerts", this.planner::planAlerts);
 			more = stepMore("send", this.sender::sendDue);
 		}
