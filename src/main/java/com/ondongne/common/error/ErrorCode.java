@@ -33,6 +33,11 @@ public enum ErrorCode {
 	REPORT_NOT_FOUND(HttpStatus.NOT_FOUND, "제보를 찾을 수 없습니다."),
 	UNSUPPORTED_PHOTO_FORMAT(HttpStatus.BAD_REQUEST, "지원하지 않는 사진 형식입니다. (jpg, png, webp만 가능)"),
 	PAYLOAD_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "업로드할 수 있는 크기를 넘었습니다."),
+	PUSH_SERVICE_NOT_ALLOWED(HttpStatus.BAD_REQUEST, "이 브라우저에서는 알림을 받을 수 없습니다."),
+	REGION_NOT_FOUND(HttpStatus.BAD_REQUEST, "동네를 찾을 수 없습니다. 다시 골라 주세요."),
+	TOO_MANY_REQUESTS(HttpStatus.TOO_MANY_REQUESTS, "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요."),
+	PUSH_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "지금은 알림을 켤 수 없습니다. 잠시 후 다시 시도해 주세요."),
+	PUSH_DEVICE_NOT_FOUND(HttpStatus.NOT_FOUND, "이 휴대폰에서 먼저 알림을 켜 주세요."),
 	INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "잠시 후 다시 시도해 주세요.");
 
 	private final HttpStatus status;
