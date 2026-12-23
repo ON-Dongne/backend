@@ -21,6 +21,7 @@ import com.ondongne.realtime.application.AlertRealtimePublisher;
 import com.ondongne.report.application.AdminMetricsQueryService;
 import com.ondongne.report.application.AdminMetricsQueryService.AdminMetrics;
 import com.ondongne.search.api.dto.FinishSearchResponse;
+import com.ondongne.search.api.dto.MyRoadResponse;
 import com.ondongne.search.api.dto.MySearchItemResponse;
 import com.ondongne.search.api.dto.MySearchesResponse;
 import com.ondongne.search.api.dto.SearchSessionResponse;
@@ -67,6 +68,8 @@ public class SearchSessionService {
 
 	private final DensityRefreshService densityRefreshService;
 
+	private final MyRoadReader myRoadReader;
+
 	private final AdminMetricsQueryService adminMetricsQueryService;
 
 	private final AlertRealtimePublisher realtimePublisher;
@@ -80,7 +83,7 @@ public class SearchSessionService {
 	public SearchSessionService(AlertQueryService alertQueryService, SearchSessionRepository searchSessionRepository,
 			TrackPointRepository trackPointRepository, SearchPurgeService searchPurgeService,
 			SearchDensityPurgeService searchDensityPurgeService, DensityRefreshService densityRefreshService,
-			AdminMetricsQueryService adminMetricsQueryService, AlertRealtimePublisher realtimePublisher,
+			MyRoadReader myRoadReader, AdminMetricsQueryService adminMetricsQueryService, AlertRealtimePublisher realtimePublisher,
 			TrackEvaluator trackEvaluator, TransactionTemplate transactionTemplate, Clock clock) {
 		this.alertQueryService = alertQueryService;
 		this.searchSessionRepository = searchSessionRepository;
@@ -88,6 +91,7 @@ public class SearchSessionService {
 		this.searchPurgeService = searchPurgeService;
 		this.searchDensityPurgeService = searchDensityPurgeService;
 		this.densityRefreshService = densityRefreshService;
+		this.myRoadReader = myRoadReader;
 		this.adminMetricsQueryService = adminMetricsQueryService;
 		this.realtimePublisher = realtimePublisher;
 		this.trackEvaluator = trackEvaluator;
@@ -131,7 +135,7 @@ public class SearchSessionService {
 				throw new BusinessException(ErrorCode.ALREADY_SEARCHING);
 			}
 			EvaluationResult eval = evaluateSession(existing.getId());
-			return new StartResult(SearchSessionResponse.of(existing, true, eval), false);
+			return new StartResult(toResponse(existing, true, eval), false);
 		}
 
 		if (!this.alertQueryService.isJoinable(alertId)) {
@@ -144,7 +148,7 @@ public class SearchSessionService {
 		SearchSession created = this.searchSessionRepository
 			.saveAndFlush(SearchSession.start(alertId, userId, nowKst()));
 		scheduleKpiPublish(alertId);
-		return new StartResult(SearchSessionResponse.of(created, false, emptyEvaluation()), true);
+		return new StartResult(toResponse(created, false, emptyEvaluation()), true);
 	}
 
 	private StartResult recoverAfterConcurrentInsert(long userId, long alertId) {
@@ -154,7 +158,7 @@ public class SearchSessionService {
 			throw new BusinessException(ErrorCode.ALREADY_SEARCHING);
 		}
 		EvaluationResult eval = evaluateSession(existing.getId());
-		return new StartResult(SearchSessionResponse.of(existing, true, eval), false);
+		return new StartResult(toResponse(existing, true, eval), false);
 	}
 
 	/**
@@ -172,7 +176,7 @@ public class SearchSessionService {
 			return Optional.empty();
 		}
 		EvaluationResult eval = evaluateSession(active.getId());
-		return Optional.of(SearchSessionResponse.of(active, true, eval));
+		return Optional.of(toResponse(active, true, eval));
 	}
 
 	/**
@@ -181,7 +185,7 @@ public class SearchSessionService {
 	public SearchSessionResponse getSession(long userId, long sessionId) {
 		SearchSession session = requireOwnedSessionPrecheck(userId, sessionId);
 		EvaluationResult eval = evaluateSession(session.getId());
-		return SearchSessionResponse.of(session, true, eval);
+		return toResponse(session, true, eval);
 	}
 
 	/**
@@ -190,7 +194,10 @@ public class SearchSessionService {
 	public TrackBatchResponse appendTracks(long userId, long sessionId, List<TrackPointInput> points) {
 		requireOwnedSessionPrecheck(userId, sessionId);
 		try {
-			return this.transactionTemplate.execute((status) -> doAppendTracks(userId, sessionId, points));
+			TrackBatchOutcome outcome = this.transactionTemplate
+				.execute((status) -> doAppendTracks(userId, sessionId, points));
+			// 경보 잠금을 놓은 뒤에 맞춘다. 실패해도 위치는 이미 저장됐다
+			return outcome.toResponse(this.myRoadReader.read(sessionId, outcome.evaluation().segments()));
 		}
 		catch (LateReleaseDetectedException ex) {
 			purgeIfOfficiallyReleased(ex.alertId());
@@ -198,7 +205,7 @@ public class SearchSessionService {
 		}
 	}
 
-	private TrackBatchResponse doAppendTracks(long userId, long sessionId, List<TrackPointInput> rawInputs) {
+	private TrackBatchOutcome doAppendTracks(long userId, long sessionId, List<TrackPointInput> rawInputs) {
 		SearchSession session = this.searchSessionRepository.findByIdForUpdate(sessionId)
 			.orElseThrow(() -> new BusinessException(ErrorCode.SESSION_NOT_FOUND));
 		if (!session.getUserId().equals(userId)) {
@@ -240,16 +247,9 @@ public class SearchSessionService {
 			}
 		}
 
-		List<List<SegmentPointResponse>> segments = outcome.evaluation()
-			.segments()
-			.stream()
-			.map((seg) -> seg.stream().map(SegmentPointResponse::from).toList())
-			.toList();
-
 		BatchSummary batch = new BatchSummary(rawInputs.size(), acceptedCount, outcome.duplicateCount(),
 				rejectedAccuracyCount, rejectedSpeedCount);
-		return new TrackBatchResponse(session.getId(), session.getStatus().name(), outcome.evaluation().distanceM(),
-				outcome.evaluation().validPointCount(), outcome.evaluation().lastClientSeq(), batch, segments);
+		return new TrackBatchOutcome(session.getId(), session.getStatus(), outcome.evaluation(), batch);
 	}
 
 	/**
@@ -448,6 +448,11 @@ public class SearchSessionService {
 		}
 	}
 
+	private SearchSessionResponse toResponse(SearchSession session, boolean resumed, EvaluationResult evaluation) {
+		return SearchSessionResponse.of(session, resumed, evaluation,
+				this.myRoadReader.read(session.getId(), evaluation.segments()));
+	}
+
 	private EvaluationResult evaluateSession(long sessionId) {
 		List<RawPoint> allRaw = this.trackPointRepository.findAllOrderedBySession(sessionId);
 		return this.trackEvaluator.evaluate(allRaw);
@@ -469,6 +474,20 @@ public class SearchSessionService {
 	}
 
 	private record IngestOutcome(EvaluationResult evaluation, Set<Integer> newlyAddedSeqs, int duplicateCount) {
+
+	}
+
+	private record TrackBatchOutcome(long sessionId, SearchSessionStatus status, EvaluationResult evaluation,
+			BatchSummary batch) {
+
+		private TrackBatchResponse toResponse(MyRoadResponse myRoad) {
+			List<List<SegmentPointResponse>> segments = this.evaluation.segments()
+				.stream()
+				.map((seg) -> seg.stream().map(SegmentPointResponse::from).toList())
+				.toList();
+			return new TrackBatchResponse(this.sessionId, this.status.name(), this.evaluation.distanceM(),
+					this.evaluation.validPointCount(), this.evaluation.lastClientSeq(), this.batch, segments, myRoad);
+		}
 
 	}
 

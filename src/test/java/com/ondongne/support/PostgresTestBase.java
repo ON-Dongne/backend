@@ -16,7 +16,9 @@ import org.springframework.test.context.DynamicPropertySource;
 @ActiveProfiles("test")
 public abstract class PostgresTestBase {
 
-	private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(DockerImageName.parse("postgres:16"));
+	// 시험 설정이 다른 Spring 컨텍스트마다 연결 풀이 남아, 기본 100개로는 전체 시험에서 모자란다. fsync=off는 원래 기본값이다
+	private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(DockerImageName.parse("postgres:16"))
+		.withCommand("postgres", "-c", "fsync=off", "-c", "max_connections=300");
 
 	static {
 		POSTGRES.start();

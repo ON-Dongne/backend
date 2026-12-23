@@ -3,10 +3,14 @@ package com.ondongne.search.domain;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import com.ondongne.search.domain.RoadMatcher.MatchPoint;
 import com.ondongne.search.domain.RoadPiece.Kind;
@@ -159,6 +163,13 @@ final class RoadTestFixtures {
 		@Override
 		public boolean covers(double lat, double lng) {
 			return eastOf(new Point(lat, lng)) <= this.eastLimitM;
+		}
+
+		@Override
+		public Map<String, RoadPiece> findByIds(Collection<String> ids, Collection<Point> around) {
+			return this.pieces.stream()
+				.filter((piece) -> ids.contains(piece.id()))
+				.collect(Collectors.toMap(RoadPiece::id, Function.identity()));
 		}
 
 		@Override

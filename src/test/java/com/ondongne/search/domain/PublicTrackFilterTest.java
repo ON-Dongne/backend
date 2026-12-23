@@ -28,6 +28,8 @@ class PublicTrackFilterTest {
 
 	private static final double GUARD_M = 50;
 
+	private static final double MAX_ACCURACY_M = 15;
+
 	@Test
 	@DisplayName("종료된 수색은 시작과 끝에서 직선 50m 안의 위치가 빠진다")
 	void completedTrackHidesBothEnds() {
@@ -71,6 +73,44 @@ class PublicTrackFilterTest {
 		assertThat(result.segments()).hasSize(1);
 		assertThat(result.segments().get(0)).allMatch((p) -> meters(p, point(0, 0, START)) > GUARD_M
 				&& meters(p, point(300, 0, START)) > GUARD_M);
+	}
+
+	@Test
+	@DisplayName("첫 위치와 마지막 위치가 튀어도 실제 출발지와 도착지에서 50m가 가려진다")
+	void jumpedFirstAndLastPointsKeepTheGuard() {
+		// 002는 정확도 50m까지 받는다. 출발지(0)와 도착지(300)에서 걷는 반대쪽으로 40m 튀었다
+		List<AcceptedSegmentPoint> walk = new ArrayList<>(walk(START, at(0, 0), at(300, 0)));
+		walk.set(0, point(-40, 0, 45, walk.get(0).recordedAt()));
+		walk.set(walk.size() - 1, point(340, 0, 45, walk.get(walk.size() - 1).recordedAt()));
+
+		PublicTrack result = select(List.of(walk), SearchSessionStatus.COMPLETED, START.plusHours(1));
+
+		assertThat(result.segments()).hasSize(1);
+		assertThat(result.segments().get(0)).hasSizeGreaterThan(40).allMatch(PublicTrackFilterTest::isInsideGuard);
+	}
+
+	@Test
+	@DisplayName("시작과 끝 가까이에서 한 번 멀리 튄 위치로 가림이 일찍 끝나지 않는다")
+	void oneOutlierDoesNotEndTheGuard() {
+		List<AcceptedSegmentPoint> walk = new ArrayList<>(walk(START, at(0, 0), at(300, 0)));
+		int near = 3;
+		int nearEnd = walk.size() - 4;
+		walk.set(near, point(60, 0, 45, walk.get(near).recordedAt()));
+		walk.set(nearEnd, point(240, 0, 45, walk.get(nearEnd).recordedAt()));
+
+		PublicTrack result = select(List.of(walk), SearchSessionStatus.COMPLETED, START.plusHours(1));
+
+		assertThat(result.segments().get(0)).hasSizeGreaterThan(40).allMatch(PublicTrackFilterTest::isInsideGuard);
+	}
+
+	@Test
+	@DisplayName("믿을 만한 위치가 하나도 없으면 시작과 끝을 알 수 없어 공개하지 않는다")
+	void nothingIsPublicWithoutAnAccuratePoint() {
+		List<AcceptedSegmentPoint> walk = walk(START, at(0, 0), at(300, 0)).stream()
+			.map((p) -> new AcceptedSegmentPoint(p.lat(), p.lng(), 30, p.recordedAt()))
+			.toList();
+
+		assertThat(select(List.of(walk), SearchSessionStatus.COMPLETED, START.plusHours(1)).segments()).isEmpty();
 	}
 
 	@Test
@@ -128,7 +168,7 @@ class PublicTrackFilterTest {
 
 	private static PublicTrack select(List<List<AcceptedSegmentPoint>> segments, SearchSessionStatus status,
 			OffsetDateTime now) {
-		return PublicTrackFilter.select(segments, status, now, DELAY, TAIL_CELLS, GUARD_M);
+		return PublicTrackFilter.select(segments, status, now, DELAY, TAIL_CELLS, GUARD_M, MAX_ACCURACY_M);
 	}
 
 	private static List<AcceptedSegmentPoint> walk(OffsetDateTime start, double[]... corners) {
@@ -139,8 +179,17 @@ class PublicTrackFilterTest {
 	}
 
 	private static AcceptedSegmentPoint point(double eastM, double northM, OffsetDateTime at) {
+		return point(eastM, northM, 5, at);
+	}
+
+	private static AcceptedSegmentPoint point(double eastM, double northM, double accuracyM, OffsetDateTime at) {
 		Point p = RoadTestFixtures.toPoint(eastM, northM);
-		return new AcceptedSegmentPoint(p.lat(), p.lng(), 5, at);
+		return new AcceptedSegmentPoint(p.lat(), p.lng(), accuracyM, at);
+	}
+
+	/** 0에서 300까지 걸은 기록에서 양 끝 50m를 벗어난 위치인지 */
+	private static boolean isInsideGuard(AcceptedSegmentPoint p) {
+		return meters(p, point(0, 0, START)) > GUARD_M && meters(p, point(300, 0, START)) > GUARD_M;
 	}
 
 	private static double meters(AcceptedSegmentPoint a, AcceptedSegmentPoint b) {

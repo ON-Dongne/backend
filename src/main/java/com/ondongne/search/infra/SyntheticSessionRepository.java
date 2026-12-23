@@ -3,6 +3,8 @@ package com.ondongne.search.infra;
 import java.sql.Types;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
 
 import com.ondongne.common.config.TimeConfig;
@@ -47,6 +49,16 @@ public class SyntheticSessionRepository {
 			ps.setInt(5, startParticipantNo);
 			ps.setInt(6, startParticipantNo + count - 1);
 		}, (rs, rowNum) -> rs.getLong("synthetic_session_id"));
+	}
+
+	/** 합성 수색 번호마다 참여자 번호. */
+	public Map<Long, Integer> findParticipantNos(long alertId) {
+		Map<Long, Integer> found = new TreeMap<>();
+		this.jdbcTemplate.query("SELECT synthetic_session_id, participant_no FROM synthetic_sessions WHERE alert_id = ?",
+				(rs) -> {
+					found.put(rs.getLong("synthetic_session_id"), rs.getInt("participant_no"));
+				}, alertId);
+		return found;
 	}
 
 	public int deleteByAlertId(long alertId) {

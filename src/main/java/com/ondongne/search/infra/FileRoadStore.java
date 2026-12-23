@@ -7,11 +7,15 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.zip.GZIPInputStream;
 
 import com.ondongne.search.config.RoadProperties;
@@ -50,6 +54,9 @@ public class FileRoadStore implements RoadStore {
 
 	/** 조각 길이가 20m 이하라 가운데 점에서 이만큼 안에 전체가 들어온다. */
 	private static final double PIECE_REACH_M = 12;
+
+	/** {@link #findByIds}에서 자리와 조각이 떨어져 있을 수 있는 거리. */
+	private static final double AROUND_M = 100;
 
 	private final JsonMapper jsonMapper;
 
@@ -127,6 +134,32 @@ public class FileRoadStore implements RoadStore {
 			}
 		}
 		found.sort(Comparator.comparing(RoadPiece::id));
+		return found;
+	}
+
+	@Override
+	public Map<String, RoadPiece> findByIds(Collection<String> ids, Collection<Point> around) {
+		Map<String, RoadPiece> found = new HashMap<>();
+		if (this.manifest == null || ids.isEmpty()) {
+			return found;
+		}
+		Set<Tile> near = new LinkedHashSet<>();
+		for (Point point : around) {
+			double dLat = AROUND_M / M_PER_DEG;
+			double dLng = dLat / Math.cos(Math.toRadians(point.lat()));
+			near.add(Tile.of(point.lat() + dLat, point.lng() - dLng));
+			near.add(Tile.of(point.lat() + dLat, point.lng() + dLng));
+			near.add(Tile.of(point.lat() - dLat, point.lng() - dLng));
+			near.add(Tile.of(point.lat() - dLat, point.lng() + dLng));
+		}
+		Set<String> wanted = Set.copyOf(ids);
+		for (Tile tile : near) {
+			for (Located entry : load(tile).orElse(List.of())) {
+				if (wanted.contains(entry.piece().id())) {
+					found.put(entry.piece().id(), entry.piece());
+				}
+			}
+		}
 		return found;
 	}
 
@@ -238,9 +271,8 @@ public class FileRoadStore implements RoadStore {
 	private record Located(RoadPiece piece, double midLat, double midLng) {
 
 		static Located of(RoadPiece piece) {
-			Point a = piece.path().get(0);
-			Point b = piece.path().get(piece.path().size() - 1);
-			return new Located(piece, (a.lat() + b.lat()) / 2, (a.lng() + b.lng()) / 2);
+			Point middle = piece.middle();
+			return new Located(piece, middle.lat(), middle.lng());
 		}
 
 	}

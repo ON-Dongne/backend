@@ -34,6 +34,9 @@ ondongne:
   # 개발 PC의 길 자료 대신 늘 역삼동 표본을 쓴다
   roads:
     dir: ""
+  # 다시 계산은 시험이 Runner를 직접 부른다
+  footprint:
+    rebuild-on-start: false
 
 openai:
   api-key: ""

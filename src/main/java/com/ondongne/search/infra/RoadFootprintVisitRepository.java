@@ -4,6 +4,7 @@ import java.sql.Types;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -30,7 +31,7 @@ public class RoadFootprintVisitRepository {
 	}
 
 	/**
-	 * 수색 하나의 결과를 통째로 바꿔 넣는다. 저장된 것과 같으면 아무것도 쓰지 않고 {@code false}를 돌려준다.
+	 * 수색 하나의 결과를 바꾼다. 저장된 것과 견주어 늘거나 빠진 것만 쓰고, 같으면 {@code false}를 돌려준다.
 	 */
 	public boolean replaceSession(long alertId, String sessionKey, String participantKey, DensitySourceType sourceType,
 			String roadVersion, Collection<String> pieceIds, Collection<String> cellHashes, OffsetDateTime updatedAt) {
@@ -47,16 +48,31 @@ public class RoadFootprintVisitRepository {
 			return false;
 		}
 
-		this.jdbcTemplate.update("DELETE FROM road_footprint_visits WHERE alert_id = ? AND session_key = ?", alertId,
-				sessionKey);
-		if (!units.isEmpty()) {
-			insert(alertId, sessionKey, participantKey, sourceType, new ArrayList<>(units), updatedAt);
-		}
+		List<Unit> removed = stored.stream().filter((unit) -> !units.contains(unit)).toList();
+		List<Unit> added = units.stream().filter((unit) -> !stored.contains(unit)).toList();
+		delete(alertId, sessionKey, removed);
+		insert(alertId, sessionKey, participantKey, sourceType, added, updatedAt);
 		return true;
+	}
+
+	private void delete(long alertId, String sessionKey, List<Unit> units) {
+		if (units.isEmpty()) {
+			return;
+		}
+		String sql = "DELETE FROM road_footprint_visits WHERE alert_id = ? AND unit_type = ? AND unit_key = ? AND session_key = ?";
+		this.jdbcTemplate.batchUpdate(sql, units, units.size(), (ps, unit) -> {
+			ps.setLong(1, alertId);
+			ps.setString(2, unit.type().name());
+			ps.setString(3, unit.key());
+			ps.setString(4, sessionKey);
+		});
 	}
 
 	private void insert(long alertId, String sessionKey, String participantKey, DensitySourceType sourceType,
 			List<Unit> units, OffsetDateTime updatedAt) {
+		if (units.isEmpty()) {
+			return;
+		}
 		OffsetDateTime kst = TimeConfig.toKst(updatedAt);
 		String sql = """
 				INSERT INTO road_footprint_visits
@@ -81,16 +97,26 @@ public class RoadFootprintVisitRepository {
 	public ParticipantCounts countParticipants(long alertId, String roadVersion) {
 		Map<String, Integer> roads = new TreeMap<>();
 		Map<String, Integer> cells = new TreeMap<>();
+		List<OffsetDateTime> updates = new ArrayList<>();
 		this.jdbcTemplate.query("""
-				SELECT unit_type, unit_key, COUNT(DISTINCT participant_key) AS participant_count
+				SELECT unit_type, unit_key, COUNT(DISTINCT participant_key) AS participant_count,
+				       MAX(updated_at) AS updated_at
 				FROM road_footprint_visits
 				WHERE alert_id = ? AND road_version = ?
 				GROUP BY unit_type, unit_key
 				""", (rs) -> {
 			Map<String, Integer> target = (UnitType.valueOf(rs.getString("unit_type")) == UnitType.ROAD) ? roads : cells;
 			target.put(rs.getString("unit_key"), rs.getInt("participant_count"));
+			updates.add(TimeConfig.toKst(rs.getObject("updated_at", OffsetDateTime.class)));
 		}, alertId, roadVersion);
-		return new ParticipantCounts(roads, cells);
+		return new ParticipantCounts(roads, cells, updates.stream().max(Comparator.naturalOrder()).orElse(null));
+	}
+
+	/** 이 길 자료로 이미 계산한 수색. */
+	public Set<String> findSessionKeys(long alertId, String roadVersion) {
+		return new HashSet<>(this.jdbcTemplate.queryForList(
+				"SELECT DISTINCT session_key FROM road_footprint_visits WHERE alert_id = ? AND road_version = ?",
+				String.class, alertId, roadVersion));
 	}
 
 	public int deleteByAlertIdAndSourceType(long alertId, DensitySourceType sourceType) {
@@ -105,8 +131,9 @@ public class RoadFootprintVisitRepository {
 	/**
 	 * @param roads 길 조각 id별 인원
 	 * @param cells 길 밖 Geohash-8 칸별 인원
+	 * @param updatedAt 마지막으로 바꿔 넣은 시각. 행이 없으면 {@code null}
 	 */
-	public record ParticipantCounts(Map<String, Integer> roads, Map<String, Integer> cells) {
+	public record ParticipantCounts(Map<String, Integer> roads, Map<String, Integer> cells, OffsetDateTime updatedAt) {
 	}
 
 	private enum UnitType {

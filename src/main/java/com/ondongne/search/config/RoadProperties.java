@@ -66,6 +66,9 @@ public class RoadProperties {
 		/** 이보다 짧은 곁가지는 양쪽 끝이 다른 간 길에 이어질 때만 칠한다. */
 		private double minBranchM = 40;
 
+		/** 서버가 뜬 뒤 진행 중 경보의 옛 기록을 다시 계산할지. */
+		private boolean rebuildOnStart = true;
+
 		public double getEndpointGuardM() {
 			return this.endpointGuardM;
 		}
@@ -104,6 +107,14 @@ public class RoadProperties {
 
 		public void setMinBranchM(double minBranchM) {
 			this.minBranchM = minBranchM;
+		}
+
+		public boolean isRebuildOnStart() {
+			return this.rebuildOnStart;
+		}
+
+		public void setRebuildOnStart(boolean rebuildOnStart) {
+			this.rebuildOnStart = rebuildOnStart;
 		}
 
 	}

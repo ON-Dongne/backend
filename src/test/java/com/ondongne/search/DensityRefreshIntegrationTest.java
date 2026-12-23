@@ -52,6 +52,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @DisplayName("T-1~T-3, T-8 발길 밀집도 집계, 비식별 및 보호 장치 검증")
 class DensityRefreshIntegrationTest extends PostgresTestBase {
 
+	/** 첫 시험 칸에서 남쪽으로 111m. 출발 지점 50m가 가려져도 시험 칸은 남는다. */
+	private static final double START_LAT = 37.499000;
+
 	@Autowired
 	MockMvc mockMvc;
 
@@ -110,19 +113,12 @@ class DensityRefreshIntegrationTest extends PostgresTestBase {
 		double lng = 127.036400;
 		String expectedHash = Geohash.encode8(lat, lng);
 
+		// 시작과 끝 50m는 공개되지 않으므로 같은 셀에서 78m 떨어진 곳에서 출발하고 끝낸다
 		// 시민 1이 같은 셀을 4번 왕복
 		String c1 = demoCitizenToken(1);
 		long s1 = startSession(c1, this.targetAlertId);
-		sendTracks(c1, s1, """
-				{
-				  "points": [
-				    { "clientSeq": 1, "lat": 37.500600, "lng": 127.036400, "accuracyM": 10.0, "recordedAt": "2026-12-21T15:00:00+09:00" },
-				    { "clientSeq": 2, "lat": 37.500602, "lng": 127.036402, "accuracyM": 10.0, "recordedAt": "2026-12-21T15:00:10+09:00" },
-				    { "clientSeq": 3, "lat": 37.500600, "lng": 127.036400, "accuracyM": 10.0, "recordedAt": "2026-12-21T15:00:20+09:00" },
-				    { "clientSeq": 4, "lat": 37.500601, "lng": 127.036401, "accuracyM": 10.0, "recordedAt": "2026-12-21T15:00:30+09:00" }
-				  ]
-				}
-				""");
+		sendTracks(c1, s1, pointsBody(1, lng, new double[] { 37.499900, lat, 37.500602, lat, 37.500601, 37.501300 },
+				OffsetDateTime.parse("2026-12-21T15:00:00+09:00")));
 		finishSession(c1, s1);
 
 		JsonNode cellAfter1 = findCell(getDensityPublic(this.targetAlertId), expectedHash);
@@ -133,13 +129,8 @@ class DensityRefreshIntegrationTest extends PostgresTestBase {
 		for (int slot = 2; slot <= 3; slot++) {
 			String token = demoCitizenToken(slot);
 			long sid = startSession(token, this.targetAlertId);
-			sendTracks(token, sid, """
-					{
-					  "points": [
-					    { "clientSeq": 1, "lat": 37.500600, "lng": 127.036400, "accuracyM": 10.0, "recordedAt": "2026-12-21T15:01:00+09:00" }
-					  ]
-					}
-					""");
+			sendTracks(token, sid, pointsBody(1, lng, new double[] { 37.499900, lat, 37.501300 },
+					OffsetDateTime.parse("2026-12-21T15:01:00+09:00")));
 			finishSession(token, sid);
 		}
 
@@ -151,13 +142,8 @@ class DensityRefreshIntegrationTest extends PostgresTestBase {
 		for (int slot = 4; slot <= 5; slot++) {
 			String token = demoCitizenToken(slot);
 			long sid = startSession(token, this.targetAlertId);
-			sendTracks(token, sid, """
-					{
-					  "points": [
-					    { "clientSeq": 1, "lat": 37.500600, "lng": 127.036400, "accuracyM": 10.0, "recordedAt": "2026-12-21T15:02:00+09:00" }
-					  ]
-					}
-					""");
+			sendTracks(token, sid, pointsBody(1, lng, new double[] { 37.499900, lat, 37.501300 },
+					OffsetDateTime.parse("2026-12-21T15:02:00+09:00")));
 			finishSession(token, sid);
 		}
 
@@ -172,6 +158,7 @@ class DensityRefreshIntegrationTest extends PostgresTestBase {
 		String citizen = demoCitizenToken(10);
 		long sid = startSession(citizen, this.targetAlertId);
 
+		// 출발 지점과 끝난 지점(위도 37.499, 37.504)은 가려지고 그 사이의 A, B만 공개된다
 		double latA = 37.500000;
 		double lngA = 127.036000;
 		double latRejectedAccuracy = 37.505000;
@@ -186,10 +173,12 @@ class DensityRefreshIntegrationTest extends PostgresTestBase {
 		sendTracks(citizen, sid, """
 				{
 				  "points": [
-				    { "clientSeq": 1, "lat": 37.500000, "lng": 127.036000, "accuracyM": 10.0, "recordedAt": "2026-12-21T15:10:00+09:00" },
-				    { "clientSeq": 2, "lat": 37.505000, "lng": 127.040000, "accuracyM": 80.0, "recordedAt": "2026-12-21T15:10:10+09:00" },
-				    { "clientSeq": 3, "lat": 37.515000, "lng": 127.050000, "accuracyM": 10.0, "recordedAt": "2026-12-21T15:10:15+09:00" },
-				    { "clientSeq": 4, "lat": 37.503000, "lng": 127.036000, "accuracyM": 10.0, "recordedAt": "2026-12-21T15:12:00+09:00" }
+				    { "clientSeq": 1, "lat": 37.499000, "lng": 127.036000, "accuracyM": 10.0, "recordedAt": "2026-12-21T15:08:00+09:00" },
+				    { "clientSeq": 2, "lat": 37.500000, "lng": 127.036000, "accuracyM": 10.0, "recordedAt": "2026-12-21T15:10:00+09:00" },
+				    { "clientSeq": 3, "lat": 37.505000, "lng": 127.040000, "accuracyM": 80.0, "recordedAt": "2026-12-21T15:10:10+09:00" },
+				    { "clientSeq": 4, "lat": 37.515000, "lng": 127.050000, "accuracyM": 10.0, "recordedAt": "2026-12-21T15:10:15+09:00" },
+				    { "clientSeq": 5, "lat": 37.503000, "lng": 127.036000, "accuracyM": 10.0, "recordedAt": "2026-12-21T15:12:00+09:00" },
+				    { "clientSeq": 6, "lat": 37.504000, "lng": 127.036000, "accuracyM": 10.0, "recordedAt": "2026-12-21T15:14:00+09:00" }
 				  ]
 				}
 				""");
@@ -213,13 +202,8 @@ class DensityRefreshIntegrationTest extends PostgresTestBase {
 		// 경보 대표 좌표(37.5006, 127.0364)로부터 약 10km 떨어진 위치에서도 밀집도 집계 유지
 		double farLat = 37.590000;
 		double farLng = 127.036400;
-		sendTracks(citizen, sid, """
-				{
-				  "points": [
-				    { "clientSeq": 1, "lat": 37.590000, "lng": 127.036400, "accuracyM": 10.0, "recordedAt": "2026-12-21T15:20:00+09:00" }
-				  ]
-				}
-				""");
+		sendTracks(citizen, sid, pointsBody(1, farLng, new double[] { 37.589000, farLat, 37.591000 },
+				OffsetDateTime.parse("2026-12-21T15:20:00+09:00")));
 		finishSession(citizen, sid);
 
 		MvcResult res = this.mockMvc.perform(get("/api/alerts/" + this.targetAlertId + "/density"))
@@ -230,7 +214,7 @@ class DensityRefreshIntegrationTest extends PostgresTestBase {
 
 		String raw = res.getResponse().getContentAsString();
 		JsonNode root = this.jsonMapper.readTree(raw);
-		assertThat(root.propertyNames()).containsExactlyInAnyOrder("alertId", "updatedAt", "cells");
+		assertThat(root.propertyNames()).containsExactlyInAnyOrder("alertId", "updatedAt", "cells", "roads");
 		assertThat(collectHashes(root)).contains(Geohash.encode8(farLat, farLng));
 
 		JsonNode cell = root.get("cells").get(0);
@@ -248,13 +232,8 @@ class DensityRefreshIntegrationTest extends PostgresTestBase {
 	void releasedAlertDensityReturns404AndLazilyPurges() throws Exception {
 		String citizen = demoCitizenToken(30);
 		long sid = startSession(citizen, this.targetAlertId);
-		sendTracks(citizen, sid, """
-				{
-				  "points": [
-				    { "clientSeq": 1, "lat": 37.500600, "lng": 127.036400, "accuracyM": 10.0, "recordedAt": "2026-12-21T15:30:00+09:00" }
-				  ]
-				}
-				""");
+		sendTracks(citizen, sid, pointsBody(1, 127.036400, new double[] { 37.499900, 37.500600, 37.501300 },
+				OffsetDateTime.parse("2026-12-21T15:30:00+09:00")));
 		finishSession(citizen, sid);
 		assertThat(densityCellCount(this.targetAlertId)).isGreaterThan(0);
 
@@ -271,7 +250,7 @@ class DensityRefreshIntegrationTest extends PostgresTestBase {
 	}
 
 	@Test
-	@DisplayName("T-8: 진행 중 단독 수색은 최근 3칸과 이탈 5분 미달 셀을 숨기고 재방문 시 회수하며 종료 시 즉시 전부 공개한다")
+	@DisplayName("T-8: 진행 중 단독 수색은 최근 3칸과 이탈 5분 미달 셀을 숨기고 재방문 시 회수하며 종료 시 시작과 끝을 뺀 나머지를 바로 공개한다")
 	void activeSoloSessionHidesRecentAndUnmaturedCellsUntilDelayOrFinish() throws Exception {
 		double lng = 127.036000;
 		double c1Lat = 37.500000;
@@ -290,44 +269,46 @@ class DensityRefreshIntegrationTest extends PostgresTestBase {
 		String citizen = demoCitizenToken(80);
 		long sid = startSession(citizen, this.targetAlertId);
 
-		// 60초 이상 간격으로 5개 세그먼트로 분리되어 각 셀 이탈 시각이 다음 지점 기록 시각과 정확히 일치한다.
-		String body = """
+		// 60초 이상 간격으로 세그먼트가 나뉘어 각 셀 이탈 시각이 다음 지점 기록 시각과 정확히 일치한다.
+		// 출발 지점은 C1에서 111m 떨어져 있고 끝까지 공개되지 않는다 (008 FR-010)
+		sendTracks(citizen, sid, """
 				{
 				  "points": [
 				    { "clientSeq": 1, "lat": %f, "lng": %f, "accuracyM": 10.0, "recordedAt": "%s" },
 				    { "clientSeq": 2, "lat": %f, "lng": %f, "accuracyM": 10.0, "recordedAt": "%s" },
 				    { "clientSeq": 3, "lat": %f, "lng": %f, "accuracyM": 10.0, "recordedAt": "%s" },
 				    { "clientSeq": 4, "lat": %f, "lng": %f, "accuracyM": 10.0, "recordedAt": "%s" },
-				    { "clientSeq": 5, "lat": %f, "lng": %f, "accuracyM": 10.0, "recordedAt": "%s" }
+				    { "clientSeq": 5, "lat": %f, "lng": %f, "accuracyM": 10.0, "recordedAt": "%s" },
+				    { "clientSeq": 6, "lat": %f, "lng": %f, "accuracyM": 10.0, "recordedAt": "%s" }
 				  ]
 				}
-				""".formatted(c1Lat, lng, now.minusMinutes(8), c2Lat, lng, now.minusMinutes(7), c3Lat, lng,
-				now.minusMinutes(6), c4Lat, lng, now.minusMinutes(4), c5Lat, lng, now.minusMinutes(2));
-		sendTracks(citizen, sid, body);
+				""".formatted(START_LAT, lng, now.minusMinutes(9), c1Lat, lng, now.minusMinutes(8), c2Lat, lng,
+				now.minusMinutes(7), c3Lat, lng, now.minusMinutes(6), c4Lat, lng, now.minusMinutes(4), c5Lat, lng,
+				now.minusMinutes(2)));
 
 		// 공개 밀집도에는 C1, C2만 노출된다 (C3, C4, C5는 최근 3칸 제외)
 		assertThat(collectHashes(getDensityPublic(this.targetAlertId))).containsExactlyInAnyOrder(c1, c2);
 
-		// 본인 파란 경로 조회에는 5개 지점이 모두 그대로 유지된다
+		// 본인 파란 경로 조회에는 6개 지점이 모두 그대로 유지된다
 		MvcResult activeRes = this.mockMvc
 			.perform(get("/api/searches/active").header("Authorization", "Bearer " + citizen))
 			.andExpect(status().isOk())
 			.andReturn();
 		JsonNode activeRoot = this.jsonMapper.readTree(activeRes.getResponse().getContentAsString());
 		int totalActivePoints = activeRoot.get("segments").valueStream().mapToInt(JsonNode::size).sum();
-		assertThat(totalActivePoints).isEqualTo(5);
+		assertThat(totalActivePoints).isEqualTo(6);
 
 		// C1 재방문 -> C1이 끝으로 이동하며 공개 밀집도에서 회수되고 C2만 남는다 (C3은 이탈 -4m 미성숙)
 		sendTracks(citizen, sid, """
 				{
 				  "points": [
-				    { "clientSeq": 6, "lat": %f, "lng": %f, "accuracyM": 10.0, "recordedAt": "%s" }
+				    { "clientSeq": 7, "lat": %f, "lng": %f, "accuracyM": 10.0, "recordedAt": "%s" }
 				  ]
 				}
 				""".formatted(c1Lat, lng, now.minusSeconds(30)));
 		assertThat(collectHashes(getDensityPublic(this.targetAlertId))).containsExactly(c2);
 
-		// 세션 종료 -> 5개 셀 모두 즉시 공개 밀집도에 반영된다
+		// 세션 종료 -> 지연 없이 5개 셀이 반영되고 출발 지점은 빠진다
 		finishSession(citizen, sid);
 		assertThat(collectHashes(getDensityPublic(this.targetAlertId))).containsExactlyInAnyOrder(c1, c2, c3, c4, c5);
 	}
@@ -349,20 +330,8 @@ class DensityRefreshIntegrationTest extends PostgresTestBase {
 		long sid = startSession(citizen, this.targetAlertId);
 
 		// C1 이탈 시각 = now - 4m50s (5분 미달 -> 공개 0칸)
-		String body = """
-				{
-				  "points": [
-				    { "clientSeq": 1, "lat": %f, "lng": %f, "accuracyM": 10.0, "recordedAt": "%s" },
-				    { "clientSeq": 2, "lat": %f, "lng": %f, "accuracyM": 10.0, "recordedAt": "%s" },
-				    { "clientSeq": 3, "lat": %f, "lng": %f, "accuracyM": 10.0, "recordedAt": "%s" },
-				    { "clientSeq": 4, "lat": %f, "lng": %f, "accuracyM": 10.0, "recordedAt": "%s" },
-				    { "clientSeq": 5, "lat": %f, "lng": %f, "accuracyM": 10.0, "recordedAt": "%s" }
-				  ]
-				}
-				""".formatted(c1Lat, lng, now.minusMinutes(5).minusSeconds(50), c2Lat, lng,
-				now.minusMinutes(4).minusSeconds(50), c3Lat, lng, now.minusMinutes(3).minusSeconds(50), c4Lat, lng,
-				now.minusMinutes(2).minusSeconds(50), c5Lat, lng, now.minusMinutes(1).minusSeconds(50));
-		sendTracks(citizen, sid, body);
+		sendTracks(citizen, sid, pointsBody(1, lng, new double[] { START_LAT, c1Lat, c2Lat, c3Lat, c4Lat, c5Lat },
+				now.minusMinutes(6).minusSeconds(50)));
 
 		assertThat(collectHashes(getDensityPublic(this.targetAlertId))).isEmpty();
 
@@ -388,20 +357,21 @@ class DensityRefreshIntegrationTest extends PostgresTestBase {
 		// 다른 시민이 C1, C2를 걷고 마쳤다
 		String other = demoCitizenToken(90);
 		long otherSid = startSession(other, this.targetAlertId);
-		sendTracks(other, otherSid, pointsBody(1, lng, new double[] { c1Lat, c2Lat }, now.minusMinutes(9)));
+		sendTracks(other, otherSid, pointsBody(1, lng, new double[] { START_LAT, c1Lat, c2Lat, 37.501200 }, now.minusMinutes(9)));
 		finishSession(other, otherSid);
 
 		String citizen = demoCitizenToken(91);
 		long sid = startSession(citizen, this.targetAlertId);
-		sendTracks(citizen, sid, pointsBody(1, lng, new double[] { c1Lat, c2Lat, 37.500600, 37.500900, 37.501200 },
-				now.minusMinutes(10)));
+		sendTracks(citizen, sid,
+				pointsBody(1, lng, new double[] { START_LAT, c1Lat, c2Lat, 37.500600, 37.500900, 37.501200 },
+						now.minusMinutes(11)));
 		JsonNode both = getDensityPublic(this.targetAlertId);
 		assertThat(findCell(both, c1).get("participantCount").asInt()).isEqualTo(2);
 		assertThat(findCell(both, c2).get("participantCount").asInt()).isEqualTo(2);
 		List<String> keptRows = rowVersions(c2);
 
 		// C1을 다시 밟아 C1만 공개에서 빠진다. 다른 시민의 1명은 남는다
-		sendTracks(citizen, sid, pointsBody(6, lng, new double[] { c1Lat }, now.minusSeconds(30)));
+		sendTracks(citizen, sid, pointsBody(7, lng, new double[] { c1Lat }, now.minusSeconds(30)));
 		JsonNode after = getDensityPublic(this.targetAlertId);
 		assertThat(findCell(after, c1).get("participantCount").asInt()).isEqualTo(1);
 		assertThat(findCell(after, c2).get("participantCount").asInt()).isEqualTo(2);

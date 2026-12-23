@@ -7,13 +7,17 @@ import java.time.temporal.ChronoUnit;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import com.ondongne.alert.application.AlertQueryService;
 import com.ondongne.common.config.TimeConfig;
 import com.ondongne.realtime.application.AlertRealtimePublisher;
+import com.ondongne.search.application.RoadFootprintCalculator.Footprint;
+import com.ondongne.search.config.RoadProperties;
 import com.ondongne.search.domain.DensitySourceType;
-import com.ondongne.search.domain.Geohash;
+import com.ondongne.search.domain.PublicTrackFilter;
+import com.ondongne.search.domain.PublicTrackFilter.PublicTrack;
 import com.ondongne.search.domain.SearchSession;
 import com.ondongne.search.domain.SearchSessionStatus;
 import com.ondongne.search.domain.TrackEvaluator;
@@ -22,6 +26,7 @@ import com.ondongne.search.domain.TrackEvaluator.EvaluationResult;
 import com.ondongne.search.domain.TrackEvaluator.RawPoint;
 import com.ondongne.search.infra.DensityCellRepository;
 import com.ondongne.search.infra.DensityCellVisitRepository;
+import com.ondongne.search.infra.RoadFootprintVisitRepository;
 import com.ondongne.search.infra.SearchSessionRepository;
 import com.ondongne.search.infra.TrackPointRepository;
 import org.slf4j.Logger;
@@ -37,6 +42,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 발길 밀집도 세션 재조정 및 영향 셀 재집계 서비스 (contracts/density.md).
  * 경보 단위 권고 잠금({@code pg_advisory_xact_lock})으로 파기({@link SearchDensityPurgeService})와 직렬화한다.
  * 진행 중({@code ACTIVE}) 세션에는 실시간 위치 추적 방지를 위해 이탈 지연과 최근 방문 셀 제외 보호 장치를 적용한다.
+ * 008부터 시작과 끝 50m를 늘 가리고({@link PublicTrackFilter}), 네모 칸과 길 단위 발길을 한 번에 바꿔 넣는다.
  */
 @Service
 public class DensityRefreshService {
@@ -48,6 +54,10 @@ public class DensityRefreshService {
 	private final DensityCellVisitRepository visitRepository;
 
 	private final DensityCellRepository cellRepository;
+
+	private final RoadFootprintVisitRepository roadVisitRepository;
+
+	private final RoadFootprintCalculator roadCalculator;
 
 	private final AlertRealtimePublisher realtimePublisher;
 
@@ -65,15 +75,23 @@ public class DensityRefreshService {
 
 	private final int activeTailExcludeCells;
 
+	private final double endpointGuardM;
+
+	private final double maxAccuracyM;
+
 	public DensityRefreshService(AlertQueryService alertQueryService, DensityCellVisitRepository visitRepository,
-			DensityCellRepository cellRepository, AlertRealtimePublisher realtimePublisher,
+			DensityCellRepository cellRepository, RoadFootprintVisitRepository roadVisitRepository,
+			RoadFootprintCalculator roadCalculator, AlertRealtimePublisher realtimePublisher,
 			SearchSessionRepository searchSessionRepository, TrackPointRepository trackPointRepository,
 			TrackEvaluator trackEvaluator, TransactionTemplate transactionTemplate, Clock clock,
+			RoadProperties roadProperties,
 			@Value("${ondongne.density.active-delay:PT5M}") Duration activeDelay,
 			@Value("${ondongne.density.active-tail-exclude-cells:3}") int activeTailExcludeCells) {
 		this.alertQueryService = alertQueryService;
 		this.visitRepository = visitRepository;
 		this.cellRepository = cellRepository;
+		this.roadVisitRepository = roadVisitRepository;
+		this.roadCalculator = roadCalculator;
 		this.realtimePublisher = realtimePublisher;
 		this.searchSessionRepository = searchSessionRepository;
 		this.trackPointRepository = trackPointRepository;
@@ -82,16 +100,15 @@ public class DensityRefreshService {
 		this.clock = clock;
 		this.activeDelay = activeDelay;
 		this.activeTailExcludeCells = activeTailExcludeCells;
+		this.endpointGuardM = roadProperties.getFootprint().getEndpointGuardM();
+		this.maxAccuracyM = roadProperties.getFootprint().getMaxAccuracyM();
 	}
 
 	@Transactional
 	public RefreshResult reconcileRealSession(long alertId, long sessionId, long userId,
 			SearchSessionStatus sessionStatus, List<List<AcceptedSegmentPoint>> segments) {
-		OffsetDateTime now = nowKst();
-		Set<String> newCells = (sessionStatus == SearchSessionStatus.ACTIVE)
-				? Geohash.collectEligibleActiveCells(segments, now, this.activeDelay, this.activeTailExcludeCells)
-				: Geohash.collectVisitedCells(segments);
-		return reconcileSession(alertId, "S:" + sessionId, "REAL:" + userId, DensitySourceType.REAL, newCells, now);
+		return reconcileSession(alertId, "S:" + sessionId, "REAL:" + userId, DensitySourceType.REAL, sessionStatus,
+				segments);
 	}
 
 	@Transactional
@@ -103,10 +120,8 @@ public class DensityRefreshService {
 	@Transactional
 	public RefreshResult reconcileSyntheticSession(long alertId, long syntheticSessionId, int participantNo,
 			List<List<AcceptedSegmentPoint>> segments) {
-		OffsetDateTime now = nowKst();
-		Set<String> newCells = Geohash.collectVisitedCells(segments);
 		return reconcileSession(alertId, "SYN:" + syntheticSessionId, "SYNTH:" + participantNo,
-				DensitySourceType.SYNTHETIC, newCells, now);
+				DensitySourceType.SYNTHETIC, SearchSessionStatus.COMPLETED, segments);
 	}
 
 	@Transactional
@@ -134,24 +149,10 @@ public class DensityRefreshService {
 				if (!this.alertQueryService.isActive(alertId)) {
 					continue;
 				}
-				Boolean updated = this.transactionTemplate.execute((status) -> {
-					if (!this.alertQueryService.isActive(alertId)) {
-						return false;
-					}
-					SearchSession session = this.searchSessionRepository.findByIdForUpdate(sessionId).orElse(null);
-					if (session == null || session.getStatus() != SearchSessionStatus.ACTIVE) {
-						return false;
-					}
-					if (!this.alertQueryService.isActive(session.getAlertId())) {
-						return false;
-					}
-					List<RawPoint> allRaw = this.trackPointRepository.findAllOrderedBySession(session.getId());
-					EvaluationResult eval = this.trackEvaluator.evaluate(allRaw);
-					RefreshResult result = reconcileRealSession(session.getAlertId(), session.getId(),
-							session.getUserId(), SearchSessionStatus.ACTIVE, eval.segments());
-					return result.affectedCells() > 0 && !result.skippedDueToInactive();
-				});
-				if (Boolean.TRUE.equals(updated)) {
+				boolean updated = refreshStoredSession(sessionId, Set.of(SearchSessionStatus.ACTIVE))
+					.map(RefreshResult::changed)
+					.orElse(false);
+				if (updated) {
 					updatedSessions++;
 				}
 			}
@@ -163,16 +164,54 @@ public class DensityRefreshService {
 		return updatedSessions;
 	}
 
+	/**
+	 * 저장된 위치로 수색 하나를 다시 계산하고 따로 커밋한다. 경보가 끝났거나 상태가 맞지 않으면 비어 있다.
+	 */
+	public Optional<RefreshResult> refreshStoredSession(long sessionId, Set<SearchSessionStatus> statuses) {
+		return this.transactionTemplate.execute((status) -> {
+			SearchSession session = this.searchSessionRepository.findByIdForUpdate(sessionId).orElse(null);
+			if (session == null || !statuses.contains(session.getStatus())
+					|| !this.alertQueryService.isActive(session.getAlertId())) {
+				return Optional.empty();
+			}
+			List<RawPoint> allRaw = this.trackPointRepository.findAllOrderedBySession(session.getId());
+			EvaluationResult eval = this.trackEvaluator.evaluate(allRaw);
+			return Optional.of(reconcileRealSession(session.getAlertId(), session.getId(), session.getUserId(),
+					session.getStatus(), eval.segments()));
+		});
+	}
+
 	private RefreshResult reconcileSession(long alertId, String sessionKey, String participantKey,
-			DensitySourceType sourceType, Set<String> newCells, OffsetDateTime now) {
+			DensitySourceType sourceType, SearchSessionStatus status, List<List<AcceptedSegmentPoint>> segments) {
+		OffsetDateTime now = nowKst();
+		PublicTrack open = PublicTrackFilter.select(segments, status, now, this.activeDelay,
+				this.activeTailExcludeCells, this.endpointGuardM, this.maxAccuracyM);
+		// 오래 걸리는 계산은 경보 잠금을 잡기 전에 끝낸다
+		Optional<Footprint> footprint = this.roadCalculator.calculate(alertId, sessionKey, segments, open);
+
 		this.visitRepository.acquireAlertLock(alertId);
 		if (!this.alertQueryService.isActive(alertId)) {
-			return new RefreshResult(alertId, 0, true);
+			return new RefreshResult(alertId, Set.of(), false, true);
 		}
+		Set<String> changedCells = replaceCells(alertId, sessionKey, participantKey, sourceType, open.publicCells(),
+				now);
+		boolean roadsChanged = footprint.isPresent() && this.roadVisitRepository.replaceSession(alertId, sessionKey,
+				participantKey, sourceType, footprint.get().roadVersion(), footprint.get().pieceIds(),
+				footprint.get().offRoadCells(), now);
 
+		RefreshResult result = new RefreshResult(alertId, changedCells, roadsChanged, false);
+		if (result.changed()) {
+			this.realtimePublisher.publishDensityUpdated(alertId);
+		}
+		return result;
+	}
+
+	/** 새로 생기거나 빠진 칸을 돌려준다. */
+	private Set<String> replaceCells(long alertId, String sessionKey, String participantKey,
+			DensitySourceType sourceType, Set<String> newCells, OffsetDateTime now) {
 		Set<String> oldCells = this.visitRepository.findCellHashesBySessionKey(alertId, sessionKey);
 		if (oldCells.equals(newCells)) {
-			return new RefreshResult(alertId, 0, false);
+			return Set.of();
 		}
 
 		// 그대로인 칸은 참여자 수도 그대로이므로 새로 생기거나 빠진 칸만 반영한다
@@ -188,8 +227,7 @@ public class DensityRefreshService {
 
 		Map<String, Integer> counts = this.visitRepository.countDistinctParticipants(alertId, affected);
 		this.cellRepository.applyCounts(alertId, affected, counts, now);
-		this.realtimePublisher.publishDensityUpdated(alertId);
-		return new RefreshResult(alertId, affected.size(), false);
+		return affected;
 	}
 
 	private OffsetDateTime nowKst() {
@@ -199,7 +237,14 @@ public class DensityRefreshService {
 			.truncatedTo(ChronoUnit.MICROS);
 	}
 
-	public record RefreshResult(long alertId, int affectedCells, boolean skippedDueToInactive) {
+	/** @param changedCells 새로 생기거나 빠진 네모 칸 */
+	public record RefreshResult(long alertId, Set<String> changedCells, boolean roadsChanged,
+			boolean skippedDueToInactive) {
+
+		public boolean changed() {
+			return !this.changedCells.isEmpty() || this.roadsChanged;
+		}
+
 	}
 
 }

@@ -3,6 +3,7 @@ package com.ondongne.search.domain;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 
@@ -19,23 +20,21 @@ public final class PublicTrackFilter {
 	/**
 	 * @param segments 002 판정을 통과한 전체 기록
 	 * @param endpointGuardM 시작점과 끝점에서 이 직선 거리 안을 가린다
+	 * @param maxAccuracyM 정확도가 이보다 나쁜 위치로는 시작점과 끝점을 벗어났다고 보지 않는다
 	 */
 	public static PublicTrack select(List<List<AcceptedSegmentPoint>> segments, SearchSessionStatus status,
-			OffsetDateTime now, Duration activeDelay, int tailCells, double endpointGuardM) {
+			OffsetDateTime now, Duration activeDelay, int tailCells, double endpointGuardM,
+			double maxAccuracyM) {
 		List<AcceptedSegmentPoint> all = segments.stream().flatMap(List::stream).toList();
 		if (all.isEmpty()) {
 			return new PublicTrack(List.of(), Set.of());
 		}
 
 		// 1. 시작점을 처음 벗어나기 전, 2. 끝점 안으로 마지막에 들어온 뒤
-		int from = 0;
-		while (from < all.size() && !isFar(all.get(from), all.get(0), endpointGuardM)) {
-			from++;
-		}
-		int to = all.size() - 1;
-		while (to >= from && !isFar(all.get(to), all.get(all.size() - 1), endpointGuardM)) {
-			to--;
-		}
+		List<AcceptedSegmentPoint> backward = new ArrayList<>(all);
+		Collections.reverse(backward);
+		int from = firstLeaving(all, endpointGuardM, maxAccuracyM);
+		int to = all.size() - 1 - firstLeaving(backward, endpointGuardM, maxAccuracyM);
 
 		// 3. 가리기 전 전체 기록으로 계산해야 5분 지연과 최근 칸 규칙이 느슨해지지 않는다
 		Set<String> allowedCells = (status == SearchSessionStatus.ACTIVE)
@@ -63,6 +62,27 @@ public final class PublicTrackFilter {
 			}
 		}
 		return new PublicTrack(List.copyOf(kept), Set.copyOf(Geohash.collectVisitedCells(kept)));
+	}
+
+	/**
+	 * 출발한 자리를 확실히 벗어난 첫 위치의 차례. 첫 위치가 멀리 튀었을 수 있어 믿을 만한 첫 위치에서도 함께 잰다. 벗어난 적이 없으면
+	 * 목록의 크기다.
+	 */
+	private static int firstLeaving(List<AcceptedSegmentPoint> points, double guardM, double maxAccuracyM) {
+		AcceptedSegmentPoint accurate = null;
+		for (int i = 0; i < points.size(); i++) {
+			AcceptedSegmentPoint point = points.get(i);
+			if (point.accuracyM() > maxAccuracyM) {
+				continue;
+			}
+			if (accurate == null) {
+				accurate = point;
+			}
+			if (isFar(point, points.get(0), guardM) && isFar(point, accurate, guardM)) {
+				return i;
+			}
+		}
+		return points.size();
 	}
 
 	/** 위치와 그 사이가 모두 공개해도 되는 칸인지. {@code allowedCells}가 {@code null}이면 제한이 없다. */

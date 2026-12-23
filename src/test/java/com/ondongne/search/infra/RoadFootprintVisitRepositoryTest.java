@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -32,6 +33,9 @@ class RoadFootprintVisitRepositoryTest extends PostgresTestBase {
 	@Autowired
 	RoadFootprintVisitRepository repository;
 
+	@Autowired
+	JdbcTemplate jdbcTemplate;
+
 	@AfterEach
 	void tearDown() {
 		this.repository.deleteAllByAlertId(ALERT);
@@ -51,6 +55,18 @@ class RoadFootprintVisitRepositoryTest extends PostgresTestBase {
 		// 조각은 같아도 길 자료가 바뀌면 다시 쓴다
 		assertThat(real(1, 10, V2, List.of("1-1", "1-2"), List.of())).isTrue();
 		assertThat(this.repository.countParticipants(ALERT, V1).roads()).isEmpty();
+	}
+
+	@Test
+	@DisplayName("늘거나 빠진 것만 쓰고 그대로인 행은 건드리지 않는다")
+	void writesOnlyWhatChanged() {
+		real(1, 10, V1, List.of("1-0", "1-1"), List.of());
+		String kept = rowVersion("1-1");
+
+		assertThat(real(1, 10, V1, List.of("1-1", "1-2"), List.of("wydm6vkj"))).isTrue();
+
+		assertThat(rowVersion("1-1")).isEqualTo(kept);
+		assertThat(this.repository.countParticipants(ALERT, V1).roads()).containsOnlyKeys("1-1", "1-2");
 	}
 
 	@Test
@@ -87,6 +103,13 @@ class RoadFootprintVisitRepositoryTest extends PostgresTestBase {
 		assertThatThrownBy(() -> this.repository.replaceSession(ALERT, "S:1", "SYNTH:1", DensitySourceType.REAL, V1,
 				List.of("1-0"), List.of(), NOW))
 			.isInstanceOf(DataIntegrityViolationException.class);
+	}
+
+	/** 행을 다시 쓰면 바뀌는 PostgreSQL 내부 번호 */
+	private String rowVersion(String pieceId) {
+		return this.jdbcTemplate.queryForObject(
+				"SELECT xmin::text || ctid::text FROM road_footprint_visits WHERE alert_id = ? AND unit_key = ?",
+				String.class, ALERT, pieceId);
 	}
 
 	private boolean real(long session, long user, String version, List<String> pieces, List<String> cells) {

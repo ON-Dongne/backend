@@ -24,6 +24,13 @@ public record RoadPiece(String id, Kind kind, String nodeA, String nodeB, long s
 		}
 	}
 
+	/** 양 끝의 가운데. 조각이 20m 이하라 이 점으로 어디쯤인지 안다. */
+	public Point middle() {
+		Point a = this.path.get(0);
+		Point b = this.path.get(this.path.size() - 1);
+		return new Point((a.lat() + b.lat()) / 2, (a.lng() + b.lng()) / 2);
+	}
+
 	public enum Kind {
 
 		/** 골목. */

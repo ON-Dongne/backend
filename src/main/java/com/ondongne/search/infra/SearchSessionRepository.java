@@ -1,5 +1,6 @@
 package com.ondongne.search.infra;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -22,6 +23,8 @@ public interface SearchSessionRepository extends JpaRepository<SearchSession, Lo
 	List<SearchSession> findByUserIdOrderByStartedAtDesc(Long userId);
 
 	List<SearchSession> findByStatus(SearchSessionStatus status);
+
+	List<SearchSession> findByAlertIdAndStatusInOrderByIdAsc(Long alertId, Collection<SearchSessionStatus> statuses);
 
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("SELECT s FROM SearchSession s WHERE s.id = :sessionId")
