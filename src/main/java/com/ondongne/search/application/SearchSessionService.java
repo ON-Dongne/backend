@@ -43,8 +43,6 @@ import com.ondongne.search.infra.TrackPointRepository.StoredPoint;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -147,7 +145,7 @@ public class SearchSessionService {
 		}
 		SearchSession created = this.searchSessionRepository
 			.saveAndFlush(SearchSession.start(alertId, userId, nowKst()));
-		scheduleKpiPublish(alertId);
+		publishKpi(alertId);
 		return new StartResult(toResponse(created, false, emptyEvaluation()), true);
 	}
 
@@ -308,7 +306,7 @@ public class SearchSessionService {
 		if (refresh.skippedDueToInactive()) {
 			throw new LateReleaseDetectedException(session.getAlertId());
 		}
-		scheduleKpiPublish(session.getAlertId());
+		publishKpi(session.getAlertId());
 		return FinishSearchResponse.of(session);
 	}
 
@@ -430,22 +428,13 @@ public class SearchSessionService {
 		}
 	}
 
-	private void scheduleKpiPublish(long alertId) {
-		if (TransactionSynchronizationManager.isActualTransactionActive()
-				&& TransactionSynchronizationManager.isSynchronizationActive()) {
-			TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-				@Override
-				public void afterCommit() {
-					AdminMetrics metrics = SearchSessionService.this.adminMetricsQueryService.getMetrics(alertId);
-					SearchSessionService.this.realtimePublisher.publishKpiUpdated(alertId, metrics.activeSearchers(),
-							metrics.unhandledReports());
-				}
-			});
-		}
-		else {
-			AdminMetrics metrics = this.adminMetricsQueryService.getMetrics(alertId);
-			this.realtimePublisher.publishKpiUpdated(alertId, metrics.activeSearchers(), metrics.unhandledReports());
-		}
+	/**
+	 * 지금 찾는 사람 수를 관제에 알린다. 보내기는 {@code realtimePublisher}가 커밋 뒤로 미루므로 여기서 또 미루면 나가지 않는다.
+	 */
+	private void publishKpi(long alertId) {
+		this.searchSessionRepository.flush();
+		AdminMetrics metrics = this.adminMetricsQueryService.getMetrics(alertId);
+		this.realtimePublisher.publishKpiUpdated(alertId, metrics.activeSearchers(), metrics.unhandledReports());
 	}
 
 	private SearchSessionResponse toResponse(SearchSession session, boolean resumed, EvaluationResult evaluation) {
