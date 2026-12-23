@@ -1,0 +1,15 @@
+{
+  "roadVersion": "20261223-1",
+  "source": "OpenStreetMap",
+  "license": "ODbL-1.0",
+  "attribution": "© OpenStreetMap contributors",
+  "extractedAt": "2026-12-23",
+  "zoom": 14,
+  "bbox": [
+    127.0305,
+    37.4959,
+    127.0423,
+    37.5053
+  ],
+  "tileCount": 1
+}

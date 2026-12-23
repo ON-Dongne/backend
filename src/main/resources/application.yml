@@ -69,6 +69,18 @@ ondongne:
     max-backoff: 5m
     scheduler-enabled: true
 
+  # 008 골목길 발길 (specs/008-road-footprints/contracts/road-matching.md 6장)
+  roads:
+    # 비어 있거나 읽지 못하면 역삼동 표본을 쓴다
+    dir: ${ONDONGNE_ROADS_DIR:}
+    dot-radius-m: 500
+  footprint:
+    endpoint-guard-m: 50
+    max-accuracy-m: 15
+    min-step-m: 8
+    confidence: 0.99
+    min-branch-m: 40
+
 openai:
   api-key: ${OPENAI_API_KEY:}
   model: ${OPENAI_MODEL:gpt-6-luna}

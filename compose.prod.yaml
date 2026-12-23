@@ -22,12 +22,15 @@ services:
     build: .
     env_file: .env
     environment:
-      # .env 값보다 우선한다: 컨테이너 안의 DB 주소와 업로드 볼륨 경로
+      # .env 값보다 우선한다: 컨테이너 안의 DB 주소와 업로드, 길 자료 경로
       SPRING_PROFILES_ACTIVE: prod
       DB_URL: jdbc:postgresql://db:5432/ondongne
       ONDONGNE_UPLOAD_DIR: /app/uploads
+      ONDONGNE_ROADS_DIR: /app/roads
     volumes:
       - uploads:/app/uploads
+      # 골목길 자료(008). 비어 있으면 서버가 역삼동 표본을 쓴다
+      - ${ONDONGNE_ROADS_DIR:-./deploy/roads}:/app/roads:ro
     depends_on:
       db:
         condition: service_healthy

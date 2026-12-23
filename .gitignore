@@ -10,6 +10,12 @@ uploads/
 deploy/www/
 deploy/certbot/
 
+### 넓은 지역 길 자료 (tools/roads/build_roads.py가 만든다) ###
+deploy/roads/
+
+### Python ###
+__pycache__/
+
 ### Gradle ###
 HELP.md
 .gradle/
