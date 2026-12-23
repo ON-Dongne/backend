@@ -3,6 +3,7 @@ package com.ondongne.search;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -372,6 +373,59 @@ class DensityRefreshIntegrationTest extends PostgresTestBase {
 
 		assertThat(updatedSessions).isGreaterThanOrEqualTo(1);
 		assertThat(collectHashes(getDensityPublic(this.targetAlertId))).containsExactlyInAnyOrder(c1, c2);
+	}
+
+	@Test
+	@DisplayName("칸이 빠지면 그 칸의 참여자 수만 줄고, 그대로인 칸의 행은 다시 쓰지 않는다")
+	void onlyChangedCellsAreRewritten() throws Exception {
+		double lng = 127.036000;
+		double c1Lat = 37.500000;
+		double c2Lat = 37.500300;
+		String c1 = Geohash.encode8(c1Lat, lng);
+		String c2 = Geohash.encode8(c2Lat, lng);
+		OffsetDateTime now = OffsetDateTime.now(TimeConfig.KST).truncatedTo(ChronoUnit.SECONDS);
+
+		// 다른 시민이 C1, C2를 걷고 마쳤다
+		String other = demoCitizenToken(90);
+		long otherSid = startSession(other, this.targetAlertId);
+		sendTracks(other, otherSid, pointsBody(1, lng, new double[] { c1Lat, c2Lat }, now.minusMinutes(9)));
+		finishSession(other, otherSid);
+
+		String citizen = demoCitizenToken(91);
+		long sid = startSession(citizen, this.targetAlertId);
+		sendTracks(citizen, sid, pointsBody(1, lng, new double[] { c1Lat, c2Lat, 37.500600, 37.500900, 37.501200 },
+				now.minusMinutes(10)));
+		JsonNode both = getDensityPublic(this.targetAlertId);
+		assertThat(findCell(both, c1).get("participantCount").asInt()).isEqualTo(2);
+		assertThat(findCell(both, c2).get("participantCount").asInt()).isEqualTo(2);
+		List<String> keptRows = rowVersions(c2);
+
+		// C1을 다시 밟아 C1만 공개에서 빠진다. 다른 시민의 1명은 남는다
+		sendTracks(citizen, sid, pointsBody(6, lng, new double[] { c1Lat }, now.minusSeconds(30)));
+		JsonNode after = getDensityPublic(this.targetAlertId);
+		assertThat(findCell(after, c1).get("participantCount").asInt()).isEqualTo(1);
+		assertThat(findCell(after, c2).get("participantCount").asInt()).isEqualTo(2);
+		assertThat(rowVersions(c2)).hasSize(3).isEqualTo(keptRows);
+	}
+
+	/** 1분 간격 위치 묶음. */
+	private static String pointsBody(int firstSeq, double lng, double[] lats, OffsetDateTime start) {
+		List<String> points = new ArrayList<>();
+		for (int i = 0; i < lats.length; i++) {
+			points.add("{\"clientSeq\":%d,\"lat\":%f,\"lng\":%f,\"accuracyM\":10.0,\"recordedAt\":\"%s\"}"
+				.formatted(firstSeq + i, lats[i], lng, start.plusMinutes(i)));
+		}
+		return "{\"points\":[" + String.join(",", points) + "]}";
+	}
+
+	/** 그 칸의 방문 행과 집계 행의 {@code xmin}. 행을 고치면 바뀐다. */
+	private List<String> rowVersions(String cellHash) {
+		return this.jdbcTemplate.queryForList("""
+				SELECT session_key || ':' || xmin::text FROM density_cell_visits WHERE alert_id = ? AND cell_hash = ?
+				UNION ALL
+				SELECT 'cell:' || xmin::text FROM density_cells WHERE alert_id = ? AND cell_hash = ?
+				ORDER BY 1
+				""", String.class, this.targetAlertId, cellHash, this.targetAlertId, cellHash);
 	}
 
 	private JsonNode getDensityPublic(long alertId) throws Exception {

@@ -52,13 +52,19 @@ public class DensityCellVisitRepository {
 	}
 
 	/**
-	 * 특정 세션의 기존 방문 셀을 모두 삭제하고 삭제된 {@code cell_hash} 집합을 돌려준다.
+	 * 특정 세션의 방문 셀 가운데 주어진 {@code cell_hash}만 삭제한다.
 	 */
-	public Set<String> deleteBySessionKey(long alertId, String sessionKey) {
-		List<String> deleted = this.jdbcTemplate.queryForList(
-				"DELETE FROM density_cell_visits WHERE alert_id = ? AND session_key = ? RETURNING cell_hash",
-				String.class, alertId, sessionKey);
-		return trimAll(deleted);
+	public void deleteVisits(long alertId, String sessionKey, Collection<String> cellHashes) {
+		if (cellHashes == null || cellHashes.isEmpty()) {
+			return;
+		}
+		MapSqlParameterSource params = new MapSqlParameterSource().addValue("alertId", alertId)
+			.addValue("sessionKey", sessionKey)
+			.addValue("hashes", List.copyOf(cellHashes));
+		this.namedJdbcTemplate.update("""
+				DELETE FROM density_cell_visits
+				WHERE alert_id = :alertId AND session_key = :sessionKey AND cell_hash IN (:hashes)
+				""", params);
 	}
 
 	/**

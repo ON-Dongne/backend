@@ -56,3 +56,6 @@ out/
 ### OS ###
 .DS_Store
 Thumbs.db
+
+### 부하 테스트 결과 ###
+loadtest/results/

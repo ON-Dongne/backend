@@ -175,14 +175,16 @@ public class DensityRefreshService {
 			return new RefreshResult(alertId, 0, false);
 		}
 
-		this.visitRepository.deleteBySessionKey(alertId, sessionKey);
-		this.visitRepository.insertVisits(alertId, sessionKey, participantKey, sourceType, newCells, now);
+		// 그대로인 칸은 참여자 수도 그대로이므로 새로 생기거나 빠진 칸만 반영한다
+		Set<String> removed = new HashSet<>(oldCells);
+		removed.removeAll(newCells);
+		Set<String> added = new HashSet<>(newCells);
+		added.removeAll(oldCells);
+		this.visitRepository.deleteVisits(alertId, sessionKey, removed);
+		this.visitRepository.insertVisits(alertId, sessionKey, participantKey, sourceType, added, now);
 
-		Set<String> affected = new HashSet<>(oldCells);
-		affected.addAll(newCells);
-		if (affected.isEmpty()) {
-			return new RefreshResult(alertId, 0, false);
-		}
+		Set<String> affected = new HashSet<>(removed);
+		affected.addAll(added);
 
 		Map<String, Integer> counts = this.visitRepository.countDistinctParticipants(alertId, affected);
 		this.cellRepository.applyCounts(alertId, affected, counts, now);
