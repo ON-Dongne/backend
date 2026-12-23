@@ -38,6 +38,14 @@ ondongne:
   footprint:
     rebuild-on-start: false
 
+  # 개발 PC의 서명 키를 쓰지 않는다. 보내는 작업은 시험이 직접 부른다
+  push:
+    public-key: ""
+    private-key: ""
+    subject: ""
+    apple-details: false
+    scheduler-enabled: false
+
 openai:
   api-key: ""
   # 실수로 불러도 밖으로 나가지 않는 주소

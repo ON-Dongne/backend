@@ -83,6 +83,29 @@ ondongne:
     # 서버가 뜬 뒤 진행 중 경보의 옛 기록을 지금 길 자료와 가림 규칙으로 다시 계산한다
     rebuild-on-start: true
 
+  # 007 우리 동네 경보 알림 (specs/007-neighborhood-alerts/contracts/push-delivery.md 5장)
+  # 서명 키나 사이트 주소가 비어 있으면 기능이 꺼지고 화면에도 보이지 않는다
+  push:
+    public-key: ${ONDONGNE_PUSH_PUBLIC_KEY:}
+    private-key: ${ONDONGNE_PUSH_PRIVATE_KEY:}
+    subject: ${ONDONGNE_PUSH_SUBJECT:}
+    # 아이폰에서 처음 알림이 지워지는 것을 확인한 뒤에만 켠다
+    apple-details: ${ONDONGNE_PUSH_APPLE_DETAILS:false}
+    allowed-hosts:
+      - fcm.googleapis.com
+      - "*.push.apple.com"
+      - updates.push.services.mozilla.com
+      - "*.notify.windows.com"
+    poll-interval: 5s
+    extract-wait: 20s
+    region-wait: 5s
+    location-wait: 30m
+    night-start: "21:00"
+    night-end: "07:00"
+    register-limit: 30
+    register-window: 10m
+    scheduler-enabled: true
+
 openai:
   api-key: ${OPENAI_API_KEY:}
   model: ${OPENAI_MODEL:gpt-6-luna}

@@ -3,6 +3,7 @@ package com.ondongne.alert.sync.infra;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 import com.ondongne.alert.domain.Alert;
 import com.ondongne.alert.domain.CoordPrecision;
@@ -80,7 +81,41 @@ public class KakaoGeocoder {
 		}
 	}
 
+	/**
+	 * 동 이름으로 법정동(또는 읍, 면) 하나를 찾는다 (007 contracts/push-delivery.md 6장).
+	 * @return 코드와 이름, 대표 지점. 그런 동이 없으면 빈 값
+	 * @throws IllegalStateException 키가 없거나 카카오가 답하지 않을 때. 못 찾은 것과 구분한다
+	 */
+	public Optional<Region> findRegion(String name) {
+		if (!this.properties.getKakaoLocal().hasKey()) {
+			throw new IllegalStateException("no kakao key");
+		}
+		String query = blankToNull(name);
+		if (query == null) {
+			return Optional.empty();
+		}
+		try {
+			for (JsonNode document : documents(query)) {
+				Optional<Region> region = Region.of(document);
+				if (region.isPresent()) {
+					return region;
+				}
+			}
+			return Optional.empty();
+		}
+		catch (RuntimeException ex) {
+			log.warn("kakao region search failed type={}", ex.getClass().getSimpleName());
+			// 원래 예외의 글에는 검색어가 들어 있을 수 있어 잇지 않는다
+			throw new IllegalStateException("kakao region search failed");
+		}
+	}
+
 	private Optional<Point> search(String query) {
+		JsonNode documents = documents(query);
+		return documents.isEmpty() ? Optional.empty() : Point.of(documents.get(0));
+	}
+
+	private JsonNode documents(String query) {
 		byte[] body = this.clients.kakaoLocal()
 			.get()
 			.uri((builder) -> builder.path(PATH).queryParam("query", "{query}").build(query))
@@ -94,10 +129,7 @@ public class KakaoGeocoder {
 		if (!documents.isArray()) {
 			throw new IllegalArgumentException("no documents");
 		}
-		if (documents.isEmpty()) {
-			return Optional.empty();
-		}
-		return Point.of(documents.get(0));
+		return documents;
 	}
 
 	/**
@@ -117,6 +149,24 @@ public class KakaoGeocoder {
 
 	private static String blankToNull(String value) {
 		return (value == null || value.isBlank()) ? null : value.strip();
+	}
+
+	/** 법정동 또는 읍, 면 하나와 그 대표 지점. */
+	public record Region(String code, String name, BigDecimal lat, BigDecimal lng) {
+
+		/** 시군구보다 작고 리보다 큰 법정동 코드. 앞 5자리가 시군구, 다음 3자리가 동(읍, 면), 끝 2자리가 리다. */
+		private static final Pattern DONG_CODE = Pattern.compile("\\d{5}(?!000)\\d{3}00");
+
+		static Optional<Region> of(JsonNode document) {
+			String code = document.path("address").path("b_code").asString("");
+			String name = document.path("address_name").asString("").strip();
+			if (!"REGION".equals(document.path("address_type").asString("")) || !DONG_CODE.matcher(code).matches()
+					|| name.isEmpty()) {
+				return Optional.empty();
+			}
+			return Point.of(document).map((point) -> new Region(code, name, point.lat(), point.lng()));
+		}
+
 	}
 
 	/** 검색 결과 한 곳. {@code x}가 경도, {@code y}가 위도다. */
