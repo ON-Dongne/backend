@@ -31,6 +31,10 @@ ondongne:
   release:
     scheduler-enabled: false
 
+  # 개발 PC의 길 자료 대신 늘 역삼동 표본을 쓴다
+  roads:
+    dir: ""
+
 openai:
   api-key: ""
   # 실수로 불러도 밖으로 나가지 않는 주소

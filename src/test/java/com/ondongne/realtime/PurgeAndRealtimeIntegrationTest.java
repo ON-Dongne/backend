@@ -24,7 +24,9 @@ import com.ondongne.search.application.DensityRefreshService;
 import com.ondongne.search.application.SearchDensityPurgeService;
 import com.ondongne.search.application.SearchDensityPurgeService.DensityPurgeResult;
 import com.ondongne.search.application.SearchPurgeService;
+import com.ondongne.search.domain.DensitySourceType;
 import com.ondongne.search.domain.TrackEvaluator.AcceptedSegmentPoint;
+import com.ondongne.search.infra.RoadFootprintVisitRepository;
 import com.ondongne.search.infra.SearchSessionRepository;
 import com.ondongne.support.PostgresTestBase;
 import org.junit.jupiter.api.AfterEach;
@@ -90,6 +92,9 @@ class PurgeAndRealtimeIntegrationTest extends PostgresTestBase {
 
 	@Autowired
 	DensityRefreshService densityRefreshService;
+
+	@Autowired
+	RoadFootprintVisitRepository roadVisitRepository;
 
 	@Autowired
 	AlertRealtimePublisher realtimePublisher;
@@ -173,6 +178,13 @@ class PurgeAndRealtimeIntegrationTest extends PostgresTestBase {
 			.resolve("reports/" + this.targetAlertId);
 		assertThat(Files.isDirectory(reportAlertDir)).isTrue();
 
+		// 길 조각별 발길 (008 T-5)
+		OffsetDateTime matchedAt = OffsetDateTime.now(TimeConfig.KST);
+		this.roadVisitRepository.replaceSession(this.targetAlertId, "S:" + sessionId, "REAL:999", DensitySourceType.REAL,
+				"20260101-1", List.of("1-0", "1-1"), List.of("wydm6vkj"), matchedAt);
+		this.roadVisitRepository.replaceSession(this.targetAlertId, "SYN:1", "SYNTH:1", DensitySourceType.SYNTHETIC,
+				"20260101-1", List.of("1-0"), List.of(), matchedAt);
+
 		// 경보 해제 및 3종 파기 실행
 		Alert alert = this.alertRepository.findById(this.targetAlertId).orElseThrow();
 		alert.release(OffsetDateTime.now(TimeConfig.KST));
@@ -185,6 +197,7 @@ class PurgeAndRealtimeIntegrationTest extends PostgresTestBase {
 		assertThat(densityPurge.deletedVisits()).isGreaterThan(0);
 		assertThat(densityPurge.deletedCells()).isGreaterThan(0);
 		assertThat(densityPurge.deletedSyntheticSessions()).isEqualTo(6);
+		assertThat(densityPurge.deletedRoadVisits()).isEqualTo(4);
 		assertThat(reportPurge.deletedReports()).isEqualTo(1);
 		assertThat(reportPurge.deletedPhotoFiles()).isEqualTo(1);
 		assertThat(Files.exists(reportAlertDir)).isFalse();
@@ -193,7 +206,7 @@ class PurgeAndRealtimeIntegrationTest extends PostgresTestBase {
 
 		// 재호출 멱등성
 		assertThat(this.searchDensityPurgeService.purgeByAlertId(this.targetAlertId))
-			.isEqualTo(new DensityPurgeResult(this.targetAlertId, 0, 0, 0, 0));
+			.isEqualTo(new DensityPurgeResult(this.targetAlertId, 0, 0, 0, 0, 0));
 		assertThat(this.reportPurgeService.purgeByAlertId(this.targetAlertId))
 			.isEqualTo(new ReportPurgeResult(this.targetAlertId, 0, 0));
 
@@ -221,7 +234,7 @@ class PurgeAndRealtimeIntegrationTest extends PostgresTestBase {
 		// 늦은 직접 밀집도 갱신 호출 무시
 		DensityRefreshService.RefreshResult lateRefresh = this.densityRefreshService.reconcileRealSession(
 				this.targetAlertId, sessionId, 999L,
-				List.of(List.of(new AcceptedSegmentPoint(37.5006, 127.0364, OffsetDateTime.now(TimeConfig.KST)))));
+				List.of(List.of(new AcceptedSegmentPoint(37.5006, 127.0364, 10.0, OffsetDateTime.now(TimeConfig.KST)))));
 		assertThat(lateRefresh.skippedDueToInactive()).isTrue();
 
 		// 늦은 합성 투입 차단
@@ -309,7 +322,7 @@ class PurgeAndRealtimeIntegrationTest extends PostgresTestBase {
 
 		// 밀집도 갱신 -> 공개와 관리자 모두 DENSITY_UPDATED 수신
 		this.densityRefreshService.reconcileRealSession(this.targetAlertId, 777L, 777L,
-				List.of(List.of(new AcceptedSegmentPoint(37.5006, 127.0364, OffsetDateTime.now(TimeConfig.KST)))));
+				List.of(List.of(new AcceptedSegmentPoint(37.5006, 127.0364, 10.0, OffsetDateTime.now(TimeConfig.KST)))));
 		JsonNode publicDensityEvent = waitForType(publicWs, "DENSITY_UPDATED");
 		assertThat(publicDensityEvent.get("alertId").asLong()).isEqualTo(this.targetAlertId);
 		assertThat(publicDensityEvent.get("cells").size()).isEqualTo(1);
@@ -342,6 +355,7 @@ class PurgeAndRealtimeIntegrationTest extends PostgresTestBase {
 	private void assertAllZero(long alertId) {
 		assertThat(countTable("SELECT COUNT(*) FROM density_cell_visits WHERE alert_id = ?", alertId)).isZero();
 		assertThat(countTable("SELECT COUNT(*) FROM density_cells WHERE alert_id = ?", alertId)).isZero();
+		assertThat(countTable("SELECT COUNT(*) FROM road_footprint_visits WHERE alert_id = ?", alertId)).isZero();
 		assertThat(countTable("SELECT COUNT(*) FROM synthetic_sessions WHERE alert_id = ?", alertId)).isZero();
 		assertThat(countTable("""
 				SELECT COUNT(*) FROM synthetic_track_points

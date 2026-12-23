@@ -46,6 +46,9 @@ public class SyntheticTrackService {
 
 	private static final double METERS_PER_LAT_DEG = 111_320.0;
 
+	/** 합성 위치의 정확도 값 (008 contracts/road-matching.md 1장). */
+	private static final double SYNTHETIC_ACCURACY_M = 5.0;
+
 	private final AlertQueryService alertQueryService;
 
 	private final DensityCellVisitRepository visitRepository;
@@ -219,7 +222,7 @@ public class SyntheticTrackService {
 			double lat = centerLat + (northM / METERS_PER_LAT_DEG);
 			double lng = centerLng + (eastM / metersPerLngDeg);
 			OffsetDateTime recordedAt = baseTime.minusMinutes(10).plusSeconds(step * 10L);
-			points.add(new AcceptedSegmentPoint(lat, lng, recordedAt));
+			points.add(new AcceptedSegmentPoint(lat, lng, SYNTHETIC_ACCURACY_M, recordedAt));
 		}
 		return points;
 	}

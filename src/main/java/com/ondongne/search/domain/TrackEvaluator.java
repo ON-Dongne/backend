@@ -93,7 +93,7 @@ public class TrackEvaluator {
 			evaluated.add(new EvaluatedPoint(point.pointId(), point.clientSeq(), TrackFilterStatus.ACCEPTED,
 					currentSegment));
 			segmentBuckets.computeIfAbsent(currentSegment, (ignored) -> new ArrayList<>())
-				.add(new AcceptedSegmentPoint(point.lat(), point.lng(), point.recordedAt()));
+				.add(new AcceptedSegmentPoint(point.lat(), point.lng(), point.accuracyM(), point.recordedAt()));
 		}
 
 		int roundedDistanceM = (int) Math.round(totalDistanceM);
@@ -125,7 +125,7 @@ public class TrackEvaluator {
 	public record EvaluatedPoint(Long pointId, int clientSeq, TrackFilterStatus filterStatus, Integer segmentNo) {
 	}
 
-	public record AcceptedSegmentPoint(double lat, double lng, OffsetDateTime recordedAt) {
+	public record AcceptedSegmentPoint(double lat, double lng, double accuracyM, OffsetDateTime recordedAt) {
 	}
 
 	public record EvaluationResult(int distanceM, int validPointCount, int lastClientSeq,

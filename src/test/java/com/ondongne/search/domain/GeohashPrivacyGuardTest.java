@@ -37,6 +37,8 @@ class GeohashPrivacyGuardTest {
 
 	private static final double LNG = 127.036000;
 
+	private static final double ACCURACY_M = 10.0;
+
 	private static final String C1 = Geohash.encode8(C1_LAT, LNG);
 
 	private static final String C2 = Geohash.encode8(C2_LAT, LNG);
@@ -109,8 +111,8 @@ class GeohashPrivacyGuardTest {
 	void intraSegmentInterpolationAssignsMonotonicSampleTimes() {
 		// C1 -> C5를 단일 세그먼트로 10분 동안 이동 (약 133m, 약 0.22m/s)
 		List<List<AcceptedSegmentPoint>> singleSegment = List.of(List.of(
-				new AcceptedSegmentPoint(C1_LAT, LNG, NOW.minusMinutes(12)),
-				new AcceptedSegmentPoint(C5_LAT, LNG, NOW.minusMinutes(2))));
+				new AcceptedSegmentPoint(C1_LAT, LNG, ACCURACY_M, NOW.minusMinutes(12)),
+				new AcceptedSegmentPoint(C5_LAT, LNG, ACCURACY_M, NOW.minusMinutes(2))));
 
 		Set<String> eligible = Geohash.collectEligibleActiveCells(singleSegment, NOW, DELAY, TAIL_EXCLUDE);
 		assertThat(eligible).isNotEmpty();
@@ -119,10 +121,10 @@ class GeohashPrivacyGuardTest {
 
 		// deltaNanos <= 0 (동일 시각/역순) 안전 처리 검증: 같은 세그먼트 보간 셀 중 마지막 3개만 제외된다
 		List<List<AcceptedSegmentPoint>> sameTimestamp = List.of(List.of(
-				new AcceptedSegmentPoint(C1_LAT, LNG, NOW.minusMinutes(10)),
-				new AcceptedSegmentPoint(C2_LAT, LNG, NOW.minusMinutes(10)),
-				new AcceptedSegmentPoint(C3_LAT, LNG, NOW.minusMinutes(10)),
-				new AcceptedSegmentPoint(C4_LAT, LNG, NOW.minusMinutes(10))));
+				new AcceptedSegmentPoint(C1_LAT, LNG, ACCURACY_M, NOW.minusMinutes(10)),
+				new AcceptedSegmentPoint(C2_LAT, LNG, ACCURACY_M, NOW.minusMinutes(10)),
+				new AcceptedSegmentPoint(C3_LAT, LNG, ACCURACY_M, NOW.minusMinutes(10)),
+				new AcceptedSegmentPoint(C4_LAT, LNG, ACCURACY_M, NOW.minusMinutes(10))));
 		Set<String> allVisited = Geohash.collectVisitedCells(sameTimestamp);
 		Set<String> sameResult = Geohash.collectEligibleActiveCells(sameTimestamp, NOW, DELAY, TAIL_EXCLUDE);
 		assertThat(sameResult).hasSize(allVisited.size() - TAIL_EXCLUDE);
@@ -146,7 +148,7 @@ class GeohashPrivacyGuardTest {
 	}
 
 	private static List<AcceptedSegmentPoint> seg(double lat, OffsetDateTime recordedAt) {
-		return List.of(new AcceptedSegmentPoint(lat, LNG, recordedAt));
+		return List.of(new AcceptedSegmentPoint(lat, LNG, ACCURACY_M, recordedAt));
 	}
 
 }

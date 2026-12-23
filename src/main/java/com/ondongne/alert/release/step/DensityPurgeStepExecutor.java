@@ -8,7 +8,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * {@code DENSITY} 단계 (005 T028, contracts/domain-calls.md 1장). 004 {@link SearchDensityPurgeService#purgeByAlertId}로
- * 밀집도 방문 기록, 격자 집계, 시연용 합성 경로를 지운다.
+ * 밀집도 방문 기록, 격자 집계, 길 조각별 발길(008), 시연용 합성 경로를 지운다.
  */
 @Component
 public class DensityPurgeStepExecutor implements PurgeStepExecutor {
@@ -27,11 +27,10 @@ public class DensityPurgeStepExecutor implements PurgeStepExecutor {
 	@Override
 	public StepResult purge(long alertId) {
 		DensityPurgeResult result = this.purgeService.purgeByAlertId(alertId);
-		return new StepResult(
-				result.deletedVisits() + result.deletedCells() + result.deletedSyntheticPoints()
-						+ result.deletedSyntheticSessions(),
+		return new StepResult(result.total(),
 				"visits=" + result.deletedVisits() + ",cells=" + result.deletedCells() + ",syntheticPoints="
-						+ result.deletedSyntheticPoints() + ",syntheticSessions=" + result.deletedSyntheticSessions());
+						+ result.deletedSyntheticPoints() + ",syntheticSessions=" + result.deletedSyntheticSessions()
+						+ ",roadVisits=" + result.deletedRoadVisits());
 	}
 
 }
