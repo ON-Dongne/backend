@@ -111,6 +111,8 @@ public abstract class PushTestSupport extends PostgresTestBase {
 
 	/** 5초마다 하는 일을 한 번 한다. */
 	protected void tick() {
+		this.planner.planReleased();
+		this.planner.planHidden();
 		this.planner.planAlerts();
 		this.sender.sendDue();
 	}

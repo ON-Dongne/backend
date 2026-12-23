@@ -21,6 +21,8 @@ services:
   backend:
     build: .
     env_file: .env
+    # 보내던 알림을 마칠 때까지 기다린다(007 PushWorker 25초). 기본 10초면 같은 알림이 다시 나갈 수 있다
+    stop_grace_period: 30s
     environment:
       # .env 값보다 우선한다: 컨테이너 안의 DB 주소와 업로드, 길 자료 경로
       SPRING_PROFILES_ACTIVE: prod

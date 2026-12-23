@@ -5,8 +5,11 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 
 import com.ondongne.alert.application.AlertQueryService;
 import com.ondongne.alert.domain.Alert;
@@ -28,13 +31,15 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 지금 경보 상태를 보고 보낼 것을 정한다 (007 contracts/push-delivery.md 4장, research.md 6, 7장). 발령 코드가 알림을 부르지
- * 않으므로 어느 길로 공개됐든 여기서 찾는다.
+ * 지금 경보 상태를 보고 보낼 것을 정한다 (007 contracts/push-delivery.md 4장, research.md 6, 7장). 발령, 숨김, 해제 코드가
+ * 알림을 부르지 않으므로 어느 길로 상태가 바뀌었든 여기서 찾는다.
  */
 @Component
 public class PushPlanner {
 
 	private static final Duration ALERT_GIVE_UP = Duration.ofHours(1);
+
+	private static final Duration FOLLOW_UP_GIVE_UP = Duration.ofDays(1);
 
 	private static final double MAX_RADIUS_KM = 5;
 
@@ -65,7 +70,35 @@ public class PushPlanner {
 		this.clock = clock;
 	}
 
-	/** 새로 공개된 경보를 적고, 기다림이 끝난 것의 받을 휴대폰을 고른다. */
+	/** 1. 보낸 기록이 있는 경보가 해제됐으면 해제 알림을 넣는다. 함께 해제된 묶인 경보는 휴대폰마다 하나만 남긴다. */
+	public void planReleased() {
+		Set<Long> done = new HashSet<>();
+		for (Long alertId : this.deliveries.findAlertIdsNotReleased()) {
+			Optional<OffsetDateTime> releasedAt = this.alertQueryService.findReleasedAt(alertId);
+			if (releasedAt.isEmpty() || done.contains(alertId)) {
+				continue;
+			}
+			List<Long> released = this.alertQueryService.findAlertIdsInSameIncident(alertId)
+				.stream()
+				.filter((id) -> this.alertQueryService.findReleasedAt(id).isPresent())
+				.toList();
+			this.transaction.executeWithoutResult((status) -> this.deliveries.markReleased(released, now(),
+					releasedAt.get().plus(FOLLOW_UP_GIVE_UP)));
+			done.addAll(released);
+		}
+	}
+
+	/** 2. 실종자 정보를 담아 보낸 경보가 숨겨졌으면 정보 없는 문구를 넣는다. 해제된 경보는 1번이 맡는다. */
+	public void planHidden() {
+		for (Long alertId : this.deliveries.findAlertIdsHideable()) {
+			if (!this.alertQueryService.isJoinable(alertId)
+					&& this.alertQueryService.findReleasedAt(alertId).isEmpty()) {
+				this.deliveries.markHidden(alertId, now(), now().plus(FOLLOW_UP_GIVE_UP));
+			}
+		}
+	}
+
+	/** 3. 새로 공개된 경보를 적고, 기다림이 끝난 것의 받을 휴대폰을 고른다. */
 	public void planAlerts() {
 		List<Alert> visible = this.alertQueryService.listPublicWithDetails();
 		Map<Long, PushAlert> known = this.alerts.findAllById(visible.stream().map(Alert::getId).toList());

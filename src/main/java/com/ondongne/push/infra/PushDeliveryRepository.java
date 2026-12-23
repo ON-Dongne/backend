@@ -6,6 +6,7 @@ import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.List;
 
+import com.ondongne.common.config.TimeConfig;
 import com.ondongne.push.domain.PushDelivery;
 import com.ondongne.push.domain.PushDelivery.Reached;
 import com.ondongne.push.domain.PushDevice;
@@ -55,9 +56,53 @@ public class PushDeliveryRepository {
 				""", alertId, topic, withPerson, now, giveUpAt, deviceId);
 	}
 
+	/** 아직 해제 알림을 넣지 않은 경보. */
+	public List<Long> findAlertIdsNotReleased() {
+		return this.jdbcTemplate.queryForList("""
+				SELECT DISTINCT alert_id FROM push_deliveries WHERE pending IS DISTINCT FROM 'RELEASED' ORDER BY alert_id
+				""", Long.class);
+	}
+
+	/** 실종자 정보를 담아 보냈고 숨긴 뒤의 문구를 아직 보내지 않은 경보. */
+	public List<Long> findAlertIdsHideable() {
+		return this.jdbcTemplate.queryForList("""
+				SELECT DISTINCT alert_id FROM push_deliveries
+				WHERE with_person AND NOT hidden_done AND reached <> 'NO' AND (pending IS NULL OR pending = 'ALERT')
+				ORDER BY alert_id
+				""", Long.class);
+	}
+
 	public List<Long> findAlertIdsWaiting() {
 		return this.jdbcTemplate
 			.queryForList("SELECT DISTINCT alert_id FROM push_deliveries WHERE pending = 'ALERT'", Long.class);
+	}
+
+	/**
+	 * 해제된 경보의 기록을 해제 알림으로 바꾼다. 경보 알림을 받지 않은 휴대폰의 기록은 지우고, 한 휴대폰에 묶인 경보의 기록이 여럿이면
+	 * 하나만 남긴다.
+	 * @param alertIds 같은 사건의 해제된 경보
+	 */
+	public void markReleased(List<Long> alertIds, OffsetDateTime now, OffsetDateTime giveUpAt) {
+		Long[] ids = alertIds.toArray(Long[]::new);
+		this.jdbcTemplate.update("DELETE FROM push_deliveries WHERE alert_id = ANY (?) AND reached = 'NO'", (Object) ids);
+		this.jdbcTemplate.update("""
+				DELETE FROM push_deliveries p USING push_deliveries kept
+				WHERE p.alert_id = ANY (?) AND kept.alert_id = ANY (?)
+				  AND kept.device_id = p.device_id AND kept.alert_id < p.alert_id
+				""", ids, ids);
+		this.jdbcTemplate.update("""
+				UPDATE push_deliveries SET pending = 'RELEASED', attempts = 0, next_attempt_at = ?, give_up_at = ?
+				WHERE alert_id = ANY (?) AND pending IS DISTINCT FROM 'RELEASED'
+				""", now, giveUpAt, ids);
+	}
+
+	/** 실종자 정보를 받은 휴대폰에 숨긴 뒤의 문구를 넣는다. */
+	public void markHidden(long alertId, OffsetDateTime now, OffsetDateTime giveUpAt) {
+		this.jdbcTemplate.update("""
+				UPDATE push_deliveries SET pending = 'HIDDEN', attempts = 0, next_attempt_at = ?, give_up_at = ?
+				WHERE alert_id = ? AND with_person AND NOT hidden_done AND reached <> 'NO'
+				  AND (pending IS NULL OR pending = 'ALERT')
+				""", now, giveUpAt, alertId);
 	}
 
 	/**
@@ -91,6 +136,10 @@ public class PushDeliveryRepository {
 				LEFT JOIN push_alerts a ON a.alert_id = p.alert_id
 				WHERE p.pending IS NOT NULL AND p.give_up_at <= ? AND (p.pending = 'ALERT' OR p.attempts > 0)
 				""", (rs, rowNum) -> map(rs), now);
+	}
+
+	public void deleteExpiredReleases(OffsetDateTime now) {
+		this.jdbcTemplate.update("DELETE FROM push_deliveries WHERE pending = 'RELEASED' AND give_up_at <= ?", now);
 	}
 
 	/** 전달 서비스가 받았다. 경보 알림이면 받은 것으로 적고, 숨긴 뒤의 문구면 끝냈다고 적는다. */
