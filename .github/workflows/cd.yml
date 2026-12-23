@@ -2,22 +2,33 @@ name: Production CD (EC2)
 
 on:
   workflow_dispatch:
-  push:
+  workflow_run:
+    workflows: ["Backend CI"]
+    types: [completed]
     branches: [master]
   repository_dispatch:
     types: [frontend-updated]
 
-concurrency:
-  group: ondongne-production-deploy
-  cancel-in-progress: false
+permissions:
+  contents: read
+  actions: read
 
 jobs:
   deploy:
     name: Deploy to AWS EC2 (ondongne.site)
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      vars.CD_ENABLED == 'true' ||
-      (github.event_name == 'repository_dispatch' && github.event.client_payload.event_name == 'workflow_dispatch')
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       vars.CD_ENABLED == 'true') ||
+      (github.event_name == 'repository_dispatch' &&
+       github.event.client_payload.repository == 'ON-Dongne/frontend' &&
+       github.event.client_payload.ref == 'refs/heads/master' &&
+       (vars.CD_ENABLED == 'true' || github.event.client_payload.event_name == 'workflow_dispatch'))
+    concurrency:
+      group: ondongne-production-deploy
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
       - name: Check deployment secrets
@@ -48,6 +59,28 @@ jobs:
             echo "configured=true" >> "$GITHUB_OUTPUT"
           fi
 
+      # EC2 builds both repositories, regardless of which one triggered deployment.
+      - name: Verify both master commits passed push CI
+        id: gate
+        if: steps.check.outputs.configured == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for repo in backend frontend; do
+            api="repos/ON-Dongne/$repo"
+            sha=$(gh api "$api/commits/master" --jq '.sha')
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            result=$(gh api "$api/actions/workflows/ci.yml/runs?branch=master&event=push&head_sha=$sha&per_page=1" \
+              --jq '.workflow_runs[0].conclusion // "pending-or-missing"')
+            echo "$repo@$sha CI: $result"
+            if [[ "$result" != success ]]; then
+              echo "::error::$repo master has not passed CI. Deployment stopped."
+              exit 1
+            fi
+            echo "$repo=$sha" >> "$GITHUB_OUTPUT"
+          done
+
       - name: Deploy via SSH (deploy/deploy.sh)
         if: steps.check.outputs.configured == 'true'
         env:
@@ -57,6 +90,8 @@ jobs:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH || '~/finalproject/backend' }}
+          BACKEND_SHA: ${{ steps.gate.outputs.backend }}
+          FRONTEND_SHA: ${{ steps.gate.outputs.frontend }}
           TRIGGER_EVENT: ${{ github.event_name }}
           DISPATCH_ACTION: ${{ github.event.action }}
           CLIENT_REPO: ${{ github.event.client_payload.repository }}
@@ -73,11 +108,18 @@ jobs:
           set -euo pipefail
           cd ${DEPLOY_PATH}
           git fetch origin master
+          git -C ../frontend fetch origin master
+          # Reject a newer mirror commit or local changes before touching either checkout.
+          git rev-parse origin/master | grep -Fx "$BACKEND_SHA"
+          git -C ../frontend rev-parse origin/master | grep -Fx "$FRONTEND_SHA"
+          git diff --quiet HEAD --
+          git -C ../frontend diff --quiet HEAD --
           git checkout master
-          git merge --ff-only origin/master
-          if [[ -d ../frontend/.git ]]; then
-            (cd ../frontend && git fetch origin master && git checkout master && git merge --ff-only origin/master)
-          fi
+          git merge --ff-only "$BACKEND_SHA"
+          git -C ../frontend checkout master
+          git -C ../frontend merge --ff-only "$FRONTEND_SHA"
+          git rev-parse HEAD | grep -Fx "$BACKEND_SHA"
+          git -C ../frontend rev-parse HEAD | grep -Fx "$FRONTEND_SHA"
           bash deploy/deploy.sh
           EOF
 
