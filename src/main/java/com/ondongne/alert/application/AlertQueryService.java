@@ -1,6 +1,7 @@
 package com.ondongne.alert.application;
 
 import java.nio.file.Path;
+import java.time.OffsetDateTime;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
@@ -159,6 +160,33 @@ public class AlertQueryService {
 			.map(MissingPerson::getPhotoPath)
 			.flatMap((relative) -> this.photoStorage.find(relative)
 				.flatMap((path) -> mediaTypeOf(path).map((type) -> new AlertPhoto(path, type))));
+	}
+
+	/**
+	 * 진행 중 공개 경보 전부를 실종자, 착의와 함께 읽는다. 007 알림이 새로 공개된 경보를 찾고 글을 만들 때 쓴다. 보낼지는
+	 * {@link #isJoinable(long)}로 한 번 더 본다(007 contracts/push-delivery.md 6장).
+	 */
+	public List<Alert> listPublicWithDetails() {
+		return this.alertRepository.findActiveWithDetailsByVisibility(AlertVisibility.PUBLIC);
+	}
+
+	/** 해제된 경보의 해제 시각. 진행 중이거나 없는 경보면 비어 있다. */
+	public Optional<OffsetDateTime> findReleasedAt(long alertId) {
+		return this.alertRepository.findById(alertId)
+			.filter((alert) -> alert.getStatus() == AlertStatus.RELEASED)
+			.map(Alert::getReleasedAt);
+	}
+
+	/** 같은 사건에 묶인 경보 번호. 자기 번호와 해제된 경보도 넣는다. */
+	public List<Long> findAlertIdsInSameIncident(long alertId) {
+		return this.alertRepository.findById(alertId)
+			.map(Alert::getIncidentId)
+			.map((incidentId) -> this.alertRepository.findByIncidentId(incidentId)
+				.stream()
+				.map(Alert::getId)
+				.sorted()
+				.toList())
+			.orElse(List.of(alertId));
 	}
 
 	/** 자기 공개 상태와, 묶여 있으면 대표(안전Dream)의 공개 상태까지 새 참여를 받는지 본다(T060). */

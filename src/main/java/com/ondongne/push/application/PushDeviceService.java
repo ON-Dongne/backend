@@ -104,6 +104,12 @@ public class PushDeviceService {
 		this.devices.deleteByEndpointHash(hash(required("endpoint", endpoint, MAX_ENDPOINT)));
 	}
 
+	/** 관리자가 시연 휴대폰으로 등록하거나 푼다. 누가 했는지는 저장하지도 로그에 남기지도 않는다. */
+	public PushDevice setDemoDevice(String endpoint, boolean demoDevice) {
+		return this.devices.updateDemoDevice(hash(required("endpoint", endpoint, MAX_ENDPOINT)), demoDevice)
+			.orElseThrow(() -> new BusinessException(ErrorCode.PUSH_DEVICE_NOT_FOUND));
+	}
+
 	private Optional<KakaoGeocoder.Region> region(String name) {
 		try {
 			return this.geocoder.findRegion(name);

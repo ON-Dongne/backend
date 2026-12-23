@@ -64,6 +64,20 @@ public class PushDeviceRepository {
 		return this.jdbcTemplate.update("DELETE FROM push_devices WHERE endpoint_hash = ?", endpointHash);
 	}
 
+	/** 더 받을 수 없는 휴대폰을 지운다. 보낸 기록도 함께 지워진다. */
+	public boolean deleteById(long deviceId) {
+		return this.jdbcTemplate.update("DELETE FROM push_devices WHERE device_id = ?", deviceId) > 0;
+	}
+
+	/** 시연 휴대폰 표시를 바꾼다. 누가 바꿨는지는 남기지 않는다. 알림을 켜지 않은 휴대폰이면 빈 값이다. */
+	public Optional<PushDevice> updateDemoDevice(String endpointHash, boolean demoDevice) {
+		return this.jdbcTemplate
+			.query("UPDATE push_devices SET demo_device = ? WHERE endpoint_hash = ? RETURNING *", (rs, rowNum) -> map(rs),
+					demoDevice, endpointHash)
+			.stream()
+			.findFirst();
+	}
+
 	static PushDevice map(ResultSet rs) throws SQLException {
 		return new PushDevice(rs.getLong("device_id"), rs.getString("endpoint_hash"), rs.getString("endpoint"),
 				rs.getString("p256dh"), rs.getString("auth"), rs.getString("region_code"), rs.getString("region_name"),
