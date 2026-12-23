@@ -296,6 +296,7 @@ class PurgeAndRealtimeIntegrationTest extends PostgresTestBase {
 		assertThat(reportEventRaw).doesNotContain("비밀 목격 메모");
 		assertThat(reportEventRaw).doesNotContain("37.501234");
 		assertThat(reportEventRaw).doesNotContain("photoUrl");
+		assertThat(waitForType(adminWs, "KPI_UPDATED").get("activeSearchers").asLong()).isZero();
 
 		// 진행 중 단독 수색자가 미성숙/최근 3칸 내 위치만 전송해 변경이 없으면 DENSITY_UPDATED를 발행하지 않는다
 		MvcResult activeStartRes = this.mockMvc
@@ -306,6 +307,8 @@ class PurgeAndRealtimeIntegrationTest extends PostgresTestBase {
 		long activeSessionId = this.jsonMapper.readTree(activeStartRes.getResponse().getContentAsString())
 			.get("sessionId")
 			.asLong();
+		// 수색 시작 -> 관제의 "지금 찾는 이웃"이 바로 늘어난다
+		assertThat(waitForType(adminWs, "KPI_UPDATED").get("activeSearchers").asLong()).isEqualTo(1L);
 		OffsetDateTime recentAt = OffsetDateTime.now(TimeConfig.KST).minusSeconds(10);
 		this.mockMvc
 			.perform(post("/api/searches/" + activeSessionId + "/tracks")
@@ -331,6 +334,14 @@ class PurgeAndRealtimeIntegrationTest extends PostgresTestBase {
 		JsonNode adminDensityEvent = waitForType(adminWs, "DENSITY_UPDATED");
 		assertThat(adminDensityEvent.get("alertId").asLong()).isEqualTo(this.targetAlertId);
 		assertThat(adminDensityEvent.get("roads")).isEqualTo(publicRoads);
+
+		// 수색 종료 -> 관제의 "지금 찾는 이웃"이 바로 줄어든다
+		this.mockMvc
+			.perform(patch("/api/searches/" + activeSessionId + "/finish").header("Authorization", "Bearer " + citizen)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"points\":[]}"))
+			.andExpect(status().isOk());
+		assertThat(waitForType(adminWs, "KPI_UPDATED").get("activeSearchers").asLong()).isZero();
 
 		// ALERT_RELEASED -> 공개와 관리자 모두 수신, 공개 연결 종료(1000)
 		OffsetDateTime releasedAt = OffsetDateTime.now(TimeConfig.KST);
